@@ -1,6 +1,6 @@
 # localspace
 
-![Node CI](https://github.com/unadlib/localspace/workflows/Node%20CI/badge.svg)
+[![Node CI](https://github.com/jskits/localspace/actions/workflows/nodejs.yml/badge.svg)](https://github.com/jskits/localspace/actions/workflows/nodejs.yml)
 [![npm](https://img.shields.io/npm/v/localspace.svg)](https://www.npmjs.com/package/localspace)
 ![license](https://img.shields.io/npm/l/localspace)
 

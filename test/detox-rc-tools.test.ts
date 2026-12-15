@@ -44,6 +44,8 @@ describe('Detox RC package tools', () => {
   });
 
   it('accepts exact RC specifiers beyond 3.0.0 (for example 3.0.2-rc.1) past format validation', () => {
+    const nonEmptyDirectory = temporaryDirectory();
+    writeFileSync(path.join(nonEmptyDirectory, 'sentinel.txt'), 'occupied');
     const result = spawnSync(
       process.execPath,
       [
@@ -51,14 +53,55 @@ describe('Detox RC package tools', () => {
         '--package-spec',
         'localspace@3.0.2-rc.1',
         '--output-directory',
-        temporaryDirectory(),
+        nonEmptyDirectory,
         '--expected-commit',
         '0'.repeat(40),
       ],
       { cwd: process.cwd(), encoding: 'utf8' }
     );
 
+    expect(result.status).not.toBe(0);
     expect(result.stderr).not.toContain('exact published specifier');
+    expect(result.stderr).toContain('RC output directory must be empty');
+  });
+
+  it('accepts RC versions beyond 3.0.0 in verify-detox-rc-install metadata', () => {
+    const repository = temporaryDirectory();
+    const fixture = path.join(repository, 'integration', 'fixture');
+    mkdirSync(fixture, { recursive: true });
+    writeFileSync(
+      path.join(fixture, 'package.json'),
+      JSON.stringify({
+        name: 'fixture',
+        dependencies: { localspace: 'workspace:*' },
+      })
+    );
+    const metadataPath = path.join(repository, 'metadata.json');
+    writeFileSync(
+      metadataPath,
+      JSON.stringify({
+        name: 'localspace',
+        version: '3.0.2-rc.1',
+        integrity: `sha512-${'A'.repeat(86)}==`,
+        shasum: '0'.repeat(40),
+        gitCommit: '0'.repeat(40),
+      })
+    );
+
+    const result = spawnSync(
+      process.execPath,
+      [
+        'scripts/verify-detox-rc-install.mjs',
+        '--fixture',
+        fixture,
+        '--metadata',
+        metadataPath,
+      ],
+      { cwd: process.cwd(), encoding: 'utf8' }
+    );
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('replace workspace:*');
   });
 
   it('rejects a fixture that still resolves workspace:*', () => {

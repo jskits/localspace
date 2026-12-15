@@ -18,7 +18,10 @@ assert.ok(values.metadata, '--metadata is required.');
 const fixtureDirectory = realpathSync(path.resolve(values.fixture));
 const metadataPath = realpathSync(path.resolve(values.metadata));
 const metadata = JSON.parse(readFileSync(metadataPath, 'utf8'));
-assert.match(metadata.version, /^3\.0\.0-rc\.(?:0|[1-9]\d*)$/);
+assert.match(
+  metadata.version,
+  /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)-rc\.(?:0|[1-9]\d*)$/
+);
 assert.match(metadata.integrity, /^sha512-[A-Za-z0-9+/]+=*$/);
 assert.match(metadata.shasum, /^[a-f0-9]{40}$/);
 assert.match(metadata.gitCommit, /^[a-f0-9]{40}$/);

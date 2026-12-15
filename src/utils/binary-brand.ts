@@ -54,7 +54,7 @@ const matchesGetter = (
   }
 };
 
-const isArrayBufferValue = (value: unknown): value is ArrayBuffer =>
+export const isArrayBufferValue = (value: unknown): value is ArrayBuffer =>
   matchesGetter(value, arrayBufferByteLength);
 
 export const isSharedArrayBufferValue = (

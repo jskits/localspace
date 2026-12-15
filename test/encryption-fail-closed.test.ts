@@ -1,3 +1,4 @@
+import vm from 'node:vm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import localspace, {
   encryptionPlugin,
@@ -438,6 +439,36 @@ describe('encryption plugin fail-closed behavior', () => {
       ).not.toThrow();
     }
   });
+
+  it.each(['passphrase', 'salt'] as const)(
+    'accepts a cross-realm ArrayBuffer for the PBKDF2 %s',
+    async (field) => {
+      const foreign = vm.runInNewContext(
+        'new Uint8Array(16).fill(42).buffer'
+      ) as ArrayBuffer;
+      expect(foreign).not.toBeInstanceOf(ArrayBuffer);
+      const derivation = {
+        passphrase: new Uint8Array(16).fill(42).buffer,
+        salt: new Uint8Array(16).fill(42).buffer,
+        iterations: 1000,
+      };
+      const { secure, raw, config } = await createMemoryStores(
+        `encryption-cross-realm-${field}`,
+        encryptionPlugin({ keyDerivation: { ...derivation, [field]: foreign } })
+      );
+      const peer = localspace.createInstance({
+        ...config,
+        driver: localspace.MEMORY,
+        plugins: [encryptionPlugin({ keyDerivation: derivation })],
+      });
+      try {
+        await secure.setItem('test', 'payload');
+        expect(await peer.getItem('test')).toBe('payload');
+      } finally {
+        await Promise.all([peer.close(), secure.close(), raw.close()]);
+      }
+    }
+  );
 
   it('rejects legacy algorithms from the normal API and validates migration parameters', () => {
     expect(() =>

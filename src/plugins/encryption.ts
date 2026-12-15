@@ -23,6 +23,7 @@ import {
 import {
   copyBufferSourceBytes,
   copyUint8ArrayBytes,
+  isArrayBufferValue,
 } from '../utils/binary-brand.js';
 
 type BinarySource = ArrayBuffer | ArrayBufferView;
@@ -479,7 +480,7 @@ const validateAndSnapshotKeyOptions = (
   const derivation = options.keyDerivation!;
   if (
     typeof derivation.passphrase !== 'string' &&
-    !(derivation.passphrase instanceof ArrayBuffer)
+    !isArrayBufferValue(derivation.passphrase)
   ) {
     throw createLocalSpaceError(
       'INVALID_CONFIG',
@@ -489,7 +490,7 @@ const validateAndSnapshotKeyOptions = (
   }
   if (
     typeof derivation.salt !== 'string' &&
-    !(derivation.salt instanceof ArrayBuffer)
+    !isArrayBufferValue(derivation.salt)
   ) {
     throw createLocalSpaceError(
       'INVALID_CONFIG',

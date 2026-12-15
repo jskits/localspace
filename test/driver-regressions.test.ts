@@ -110,6 +110,31 @@ describe('driver and serializer regressions', () => {
       }
     });
 
+    it('drops both stores when schema changes race on one database', async () => {
+      const name = uniqueName('idb-concurrent-drops');
+      const options = { name, driver: localspace.INDEXEDDB };
+      const a = new LocalSpace({ ...options, storeName: 'a' });
+      const b = new LocalSpace({ ...options, storeName: 'b' });
+      try {
+        await a.setItem('data', 1);
+        await b.setItem('data', 2);
+        await Promise.all([a.dropInstance(), b.dropInstance()]);
+        const stores = await new Promise<string[]>((resolve, reject) => {
+          const request = indexedDB.open(name);
+          request.onerror = () => reject(request.error);
+          request.onsuccess = () => {
+            resolve(Array.from(request.result.objectStoreNames));
+            request.result.close();
+          };
+        });
+        expect(stores).not.toContain('a');
+        expect(stores).not.toContain('b');
+      } finally {
+        await a.dropInstance({ name });
+        await Promise.all([a.close(), b.close()]);
+      }
+    });
+
     it('does not deadlock future instances when dropInstance({ name, storeName }) targets a DB with zero active instances', async () => {
       const dbA = uniqueName('idb-drop-caller');
       const dbB = uniqueName('idb-drop-target');

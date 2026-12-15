@@ -190,7 +190,7 @@ interface DbContext {
   db: IDBDatabase | null;
   dbReady: Promise<void> | null;
   deferredOperations: DeferredOperation[];
-  initTail: Promise<void>;
+  schemaTail: Promise<void> | null;
 }
 
 interface DeferredOperation {
@@ -455,7 +455,7 @@ function createDbContext(): DbContext {
     db: null,
     dbReady: null,
     deferredOperations: [],
-    initTail: Promise.resolve(),
+    schemaTail: null,
   };
 }
 
@@ -499,11 +499,34 @@ function ensureDbContext(dbInfo: DbInfo): DbContext {
   return dbContexts[key];
 }
 
+// Opening a store and dropping a store both choose the next database
+// version. Serialize that choice and the upgrade against the latest handle.
+function queueSchemaChange(
+  dbInfo: DbInfo,
+  context: DbContext,
+  change: () => Promise<void>
+): Promise<void> {
+  const operation = (context.schemaTail ?? Promise.resolve()).then(change);
+  // Report errors to the caller without poisoning subsequent changes.
+  const tail = operation.catch(() => undefined);
+  context.schemaTail = tail;
+  return operation.finally(() => {
+    if (context.schemaTail === tail) {
+      context.schemaTail = null;
+      disposeDbContextIfUnused(dbInfo, context);
+    }
+  });
+}
+
 function disposeDbContextIfUnused(
   dbInfo: DbInfo,
   dbContext: DbContext
 ): boolean {
-  if (dbContext.forages.length > 0 || dbContext.deferredOperations.length > 0) {
+  if (
+    dbContext.forages.length > 0 ||
+    dbContext.deferredOperations.length > 0 ||
+    dbContext.schemaTail
+  ) {
     return false;
   }
 
@@ -624,7 +647,12 @@ function getConnection(
       if (upgradeNeeded) {
         deferReadiness(dbInfo);
         deferredByThisCall = true;
-        dbInfo.db.close();
+        const dbToClose = dbInfo.db;
+        dbToClose.close();
+        dbInfo.db = null;
+        if (dbContexts[contextKey]?.db === dbToClose) {
+          dbContexts[contextKey].db = null;
+        }
       } else {
         return resolve(dbInfo.db);
       }
@@ -829,17 +857,7 @@ async function _initStorage(
     self.ready = fullyReady;
   }
 
-  // Serialize concurrent _initStorage() calls sharing the same dbContext
-  // without invoking lifecycle-guarded ready() methods across instances.
-  const previousInit = dbContext.initTail;
-  let releaseInit!: () => void;
-  dbContext.initTail = new Promise<void>((resolve) => {
-    releaseInit = resolve;
-  });
-
-  try {
-    await previousInit;
-
+  return queueSchemaChange(dbInfo, dbContext, async () => {
     dbInfo.db = dbContext.db;
     const db = await getConnection(dbInfo, false);
     dbInfo.db = db;
@@ -861,9 +879,7 @@ async function _initStorage(
         forage._dbInfo.version = dbInfo.version;
       }
     }
-  } finally {
-    releaseInit();
-  }
+  });
 }
 
 async function _closeStorage(this: IndexedDBDriverContext): Promise<void> {
@@ -887,7 +903,11 @@ async function _closeStorage(this: IndexedDBDriverContext): Promise<void> {
   }
   dbInfo.db = null;
 
-  if (dbContext.forages.length > 0) {
+  if (
+    dbContext.forages.length > 0 ||
+    dbContext.deferredOperations.length > 0 ||
+    dbContext.schemaTail
+  ) {
     return;
   }
 
@@ -2253,48 +2273,32 @@ function dropInstance(
   }
 
   const targetName = effectiveOptions.name!;
-  const currentDb = self._dbInfo?.db ?? null;
-  const shouldReuseCurrentDb =
-    targetName === currentConfig.name && currentDb !== null;
-  const contextKey = getDbContextKey(dropDbInfo);
+  const shouldReuseCurrentDb = targetName === currentConfig.name;
+  const dropContext = ensureDbContext(dropDbInfo);
 
-  const existingContextDb = dbContexts[contextKey]?.db ?? null;
-  let dbPromise: Promise<IDBDatabase>;
-  if (shouldReuseCurrentDb && currentDb) {
-    dbPromise = Promise.resolve(currentDb);
-  } else if (existingContextDb) {
-    dbPromise = Promise.resolve(existingContextDb);
-  } else {
-    dbPromise = getConnection(dropDbInfo, false).then((db) => {
-      const dbContext = dbContexts[contextKey];
-      if (dbContext) {
-        const forages = dbContext.forages;
-        dbContext.db = db;
-        for (const forage of forages) {
-          if (forage._dbInfo) {
-            forage._dbInfo.db = db;
-          }
+  const promise = queueSchemaChange(dropDbInfo, dropContext, async () => {
+    const db = dropContext.db ?? (await getConnection(dropDbInfo, false));
+    if (!dropContext.db) {
+      dropContext.db = db;
+      for (const forage of dropContext.forages) {
+        if (forage._dbInfo) {
+          forage._dbInfo.db = db;
         }
       }
-      return db;
-    });
-  }
+    }
 
-  let promise: Promise<void>;
-
-  // Case 1: Drop entire database (no storeName specified)
-  if (!effectiveOptions.storeName) {
-    promise = dbPromise.then(async (db) => {
-      deferReadiness(dropDbInfo);
-
-      const dbContext = dbContexts[contextKey];
-      const forages = dbContext?.forages || [];
-
-      // Close all connections
+    const closeConnections = () => {
       db.close();
-      for (const forage of forages) {
-        forage._dbInfo.db = null;
+      dropContext.db = null;
+      for (const forage of dropContext.forages) {
+        if (forage._dbInfo) forage._dbInfo.db = null;
       }
+      if (shouldReuseCurrentDb && self._dbInfo) self._dbInfo.db = null;
+    };
+
+    if (!effectiveOptions.storeName) {
+      deferReadiness(dropDbInfo);
+      closeConnections();
 
       // Delete the entire database
       const dropDBPromise = new Promise<void>((resolve, reject) => {
@@ -2326,111 +2330,82 @@ function dropInstance(
         };
       });
 
-      return dropDBPromise
-        .then(() => {
-          if (dbContext) {
-            dbContext.db = null;
-            advanceReadiness(dropDbInfo);
-            disposeDbContextIfUnused(dropDbInfo, dbContext);
-          }
-        })
-        .catch((err) => {
-          if (dbContext) {
-            rejectReadiness(dropDbInfo, err);
-            disposeDbContextIfUnused(dropDbInfo, dbContext);
-          }
-          throw err;
-        });
-    });
-  } else {
+      try {
+        await dropDBPromise;
+        dropContext.db = null;
+        advanceReadiness(dropDbInfo);
+      } catch (err) {
+        dropContext.db = null;
+        rejectReadiness(dropDbInfo, err as Error);
+        throw err;
+      }
+      return;
+    }
+
     // Case 2: Drop specific object store
-    promise = dbPromise.then(async (db) => {
-      if (!db.objectStoreNames.contains(effectiveOptions.storeName!)) {
-        const dbContext = dbContexts[contextKey];
-        if (!shouldReuseCurrentDb && dbContext) {
-          disposeDbContextIfUnused(dropDbInfo, dbContext);
-        }
-        return;
+    if (!db.objectStoreNames.contains(effectiveOptions.storeName)) {
+      return;
+    }
+
+    const newVersion = db.version + 1;
+
+    deferReadiness(dropDbInfo);
+
+    closeConnections();
+
+    // Delete the object store by upgrading the database
+    const dropObjectPromise = new Promise<IDBDatabase>((resolve, reject) => {
+      const idb = getIDB(dropDbInfo);
+      if (!idb) {
+        return reject(
+          createLocalSpaceError(
+            'DRIVER_UNAVAILABLE',
+            'IndexedDB not available',
+            { driver: DRIVER_NAME }
+          )
+        );
       }
 
-      const newVersion = db.version + 1;
+      const req = idb.open(targetName, newVersion);
 
-      deferReadiness(dropDbInfo);
-
-      const dbContext = dbContexts[contextKey];
-      const forages = dbContext?.forages || [];
-
-      // Close all connections
-      db.close();
-      for (const forage of forages) {
-        if (forage._dbInfo) {
-          forage._dbInfo.db = null;
-          forage._dbInfo.version = newVersion;
+      req.onerror = () => {
+        try {
+          req.result?.close();
+        } catch {
+          // Accessing req.result after an open error throws InvalidStateError.
         }
-      }
+        reject(req.error || new Error('Failed to open database'));
+      };
 
-      // Delete the object store by upgrading the database
-      const dropObjectPromise = new Promise<IDBDatabase>((resolve, reject) => {
-        const idb = getIDB(dropDbInfo);
-        if (!idb) {
-          return reject(
-            createLocalSpaceError(
-              'DRIVER_UNAVAILABLE',
-              'IndexedDB not available',
-              { driver: DRIVER_NAME }
-            )
-          );
+      req.onupgradeneeded = () => {
+        const upgradeDb = req.result;
+        if (upgradeDb.objectStoreNames.contains(effectiveOptions.storeName!)) {
+          upgradeDb.deleteObjectStore(effectiveOptions.storeName!);
         }
+      };
 
-        const req = idb.open(targetName, newVersion);
-
-        req.onerror = () => {
-          const db = req.result;
-          if (db) {
-            db.close();
-          }
-          reject(req.error || new Error('Failed to open database'));
-        };
-
-        req.onupgradeneeded = () => {
-          const db = req.result;
-          if (db.objectStoreNames.contains(effectiveOptions.storeName!)) {
-            db.deleteObjectStore(effectiveOptions.storeName!);
-          }
-        };
-
-        req.onsuccess = () => {
-          const db = req.result;
-          resolve(db);
-        };
-      });
-
-      return dropObjectPromise
-        .then((db) => {
-          attachVersionChangeHandler(db, dropDbInfo);
-          if (dbContext) {
-            dbContext.db = db;
-            for (const forage of forages) {
-              if (forage._dbInfo) {
-                forage._dbInfo.db = db;
-                forage._dbInfo.version = db.version;
-              }
-            }
-            advanceReadiness(dropDbInfo);
-            disposeDbContextIfUnused(dropDbInfo, dbContext);
-          } else {
-            db.close();
-          }
-        })
-        .catch((err) => {
-          if (dbContext) {
-            rejectReadiness(dropDbInfo, err);
-            disposeDbContextIfUnused(dropDbInfo, dbContext);
-          }
-          throw err;
-        });
+      req.onsuccess = () => {
+        resolve(req.result);
+      };
     });
-  }
+
+    try {
+      const upgradedDb = await dropObjectPromise;
+      attachVersionChangeHandler(upgradedDb, dropDbInfo);
+      dropContext.db = upgradedDb;
+      for (const forage of dropContext.forages) {
+        if (forage._dbInfo) {
+          forage._dbInfo.db = upgradedDb;
+          forage._dbInfo.version = upgradedDb.version;
+        }
+      }
+      advanceReadiness(dropDbInfo);
+    } catch (err) {
+      dropContext.db = null;
+      rejectReadiness(dropDbInfo, err as Error);
+      throw err;
+    }
+  });
 
   const wrappedPromise = withIdbErrorContext(promise, 'dropInstance', {
     name: effectiveOptions.name,

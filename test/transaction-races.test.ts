@@ -8,6 +8,7 @@ import type {
   CompressionCodec,
   LocalSpaceInstance,
   LocalSpacePlugin,
+  TransactionScope,
 } from '../src';
 
 const delay = (ms: number) =>
@@ -219,6 +220,48 @@ describe('IndexedDB transaction isolation and failure races', () => {
       await cleanupStore(store);
     }
   });
+
+  it.each([localspace.MEMORY, localspace.INDEXEDDB])(
+    'expires the public scope before TTL notifications on %s',
+    async (driver) => {
+      let retained!: TransactionScope;
+      let writeError: unknown;
+      const store = localspace.createInstance({
+        name: uniqueName('ttl-scope'),
+        driver,
+        plugins: [
+          ttlPlugin({
+            keyTTL: { expired: 1 },
+            async onExpire() {
+              try {
+                await retained.set('late', 'outside the runner');
+              } catch (error) {
+                writeError = error;
+              }
+            },
+          }),
+        ],
+      });
+      try {
+        await store.setItem('expired', 1);
+        await delay(5);
+        await store.runTransaction('readwrite', async (scope) => {
+          retained = scope;
+          expect(await scope.get('expired')).toBeNull();
+          await scope.set('valid', 42);
+          expect(writeError).toBeUndefined();
+        });
+        expect(writeError).toMatchObject({
+          code: 'TRANSACTION_SCOPE_REQUIRED',
+          details: { reason: 'transaction-scope-inactive', scopeOperation: 'set' },
+        });
+        expect(await store.getItem('late')).toBeNull();
+        expect(await store.getItem('valid')).toBe(42);
+      } finally {
+        await cleanupStore(store);
+      }
+    }
+  );
 
   it('rolls back TTL deletion when onExpire rejects in strict mode', async () => {
     const onExpire = vi.fn(async () => {

@@ -44,7 +44,7 @@ export type PluginStoredValueRemover = (keys: string[]) => Promise<string[]>;
 
 export type TransactionScopeInternalControls = {
   removeStoredValues: PluginStoredValueRemover;
-  onCommit: (callback: () => Promise<void> | void) => void;
+  onBeforeCommit: (callback: () => Promise<void> | void) => void;
 };
 
 const transactionScopeInternalControls = new WeakMap<

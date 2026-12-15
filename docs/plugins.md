@@ -482,8 +482,12 @@ Options:
 | `cleanupBatchSize` | deprecated; no effect since 3.0.1 (each sweep is one logical scan)                 |
 | `onExpire`         | notification after an expired key is successfully removed                          |
 
-Foreground reads await `onExpire` and follow `pluginErrorPolicy`. Background
-sweep notifications are detached from the close barrier so user callbacks can
+Foreground reads await `onExpire` and follow `pluginErrorPolicy`. In a
+read-write transaction, notifications run after the runner settles and before
+the driver commits. The public scope is already inactive at that point. A
+strict notification failure can still roll back the transaction.
+
+Background sweep notifications are detached from the close barrier so user callbacks can
 safely call/await `close()`; their failures cannot resurrect data. `close()`
 stops the timer and waits for the storage sweep itself.
 

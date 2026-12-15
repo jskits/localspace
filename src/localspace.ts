@@ -1705,7 +1705,7 @@ export class LocalSpace implements LocalSpaceInstance {
         );
       }
 
-      const postCommitCallbacks: Array<() => Promise<void> | void> = [];
+      const beforeCommitCallbacks: Array<() => Promise<void> | void> = [];
       const result = await original(mode, (scope: TransactionScope) => {
         let scopeActive = true;
         const assertScopeActive = (scopeOperation: string): void => {
@@ -1749,8 +1749,8 @@ export class LocalSpace implements LocalSpaceInstance {
             }
             return keys;
           },
-          onCommit: (callback) => {
-            postCommitCallbacks.push(callback);
+          onBeforeCommit: (callback) => {
+            beforeCommitCallbacks.push(callback);
           },
         });
 
@@ -1834,13 +1834,20 @@ export class LocalSpace implements LocalSpaceInstance {
         this._activeTransactionRunners += 1;
         return Promise.resolve()
           .then(async () => {
-            const runnerResult = await runner(validatingScope);
-            if (postCommitCallbacks.length > 0) {
+            let runnerResult: unknown;
+            try {
+              runnerResult = await runner(validatingScope);
+            } finally {
+              // Internal notifications may still abort the native transaction,
+              // but the runner no longer owns its public scope.
+              scopeActive = false;
+            }
+            if (beforeCommitCallbacks.length > 0) {
               await runDriverTransactionScopeOperation(
                 scope,
                 'remove',
                 async () => {
-                  for (const callback of postCommitCallbacks) {
+                  for (const callback of beforeCommitCallbacks) {
                     await callback();
                   }
                 }
@@ -1849,7 +1856,6 @@ export class LocalSpace implements LocalSpaceInstance {
             return runnerResult;
           })
           .finally(() => {
-            scopeActive = false;
             this._activeTransactionRunners -= 1;
           });
       });

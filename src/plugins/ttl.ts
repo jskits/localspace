@@ -224,7 +224,9 @@ const dispatchExpireNotification = async (
       context.transactionScope
     );
     if (controls) {
-      controls.onCommit(() => notifyExpired(key, value, context, options));
+      controls.onBeforeCommit(() =>
+        notifyExpired(key, value, context, options)
+      );
       return;
     }
   }

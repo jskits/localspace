@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-15T17:15:28.964Z",
+  "generatedAt": "2026-12-15T17:22:20.988Z",
   "baseline": {
     "id": "localspace-2.1.0-published",
     "gitRef": "v2.1.0",
@@ -8,7 +8,7 @@
     "npm": "localspace@2.1.0"
   },
   "candidate": {
-    "gitCommit": "1daf1cc71d9900129653c4f656524c97df0e3a28",
+    "gitCommit": "47b2baa70908e37562bff92f1a10594d01ec4044",
     "dirty": false,
     "packageVersion": "3.1.0"
   },
@@ -60,60 +60,60 @@
   "performance": {
     "baseline": {
       "main.readyMs": {
-        "median": 0.4000000059604645,
+        "median": 0.5,
         "p25": 0.4000000059604645,
         "p75": 0.5,
-        "min": 0.4000000059604645,
-        "max": 0.5999999940395355
+        "min": 0.3999999910593033,
+        "max": 0.5
       },
       "main.single.setMs": {
-        "median": 26.700000002980232,
-        "p25": 25.950000002980232,
-        "p75": 26.950000002980232,
+        "median": 26.099999994039536,
+        "p25": 25.850000001490116,
+        "p75": 26.350000001490116,
         "min": 25.5,
-        "max": 27.30000001192093
+        "max": 26.5
       },
       "main.single.getMs": {
-        "median": 15.5,
-        "p25": 15.450000002980232,
-        "p75": 15.649999998509884,
-        "min": 15.099999994039536,
-        "max": 16.5
+        "median": 15.299999997019768,
+        "p25": 15.150000005960464,
+        "p75": 15.800000004470348,
+        "min": 14.900000005960464,
+        "max": 16.299999997019768
       },
       "main.single.iterateMs": {
-        "median": 1.5,
-        "p25": 1.4500000029802322,
-        "p75": 1.6000000014901161,
+        "median": 1.4000000059604645,
+        "p25": 1.4000000059604645,
+        "p75": 1.5,
         "min": 1.3999999910593033,
-        "max": 1.6000000089406967
+        "max": 1.5
       },
       "main.batch.setMs": {
-        "median": 6,
-        "p25": 5.749999992549419,
-        "p75": 6,
-        "min": 5.5,
-        "max": 6.399999991059303
+        "median": 5.899999991059303,
+        "p25": 5.800000004470348,
+        "p75": 5.949999995529652,
+        "min": 5.5999999940395355,
+        "max": 6.200000002980232
       },
       "main.batch.getMs": {
-        "median": 2.5,
-        "p25": 2.350000001490116,
-        "p75": 2.5500000044703484,
-        "min": 2.2000000029802322,
-        "max": 2.7000000029802322
+        "median": 2.4000000059604645,
+        "p25": 2.2999999970197678,
+        "p75": 2.4500000029802322,
+        "min": 2.2999999970197678,
+        "max": 2.6000000089406967
       },
       "main.batch.removeMs": {
-        "median": 12.399999991059303,
-        "p25": 11.25,
-        "p75": 12.799999997019768,
-        "min": 9,
-        "max": 13.100000008940697
+        "median": 12.200000002980232,
+        "p25": 10.850000001490116,
+        "p75": 12.899999998509884,
+        "min": 9.299999997019768,
+        "max": 13.599999994039536
       },
       "main.transactionMs": {
-        "median": 8.100000008940697,
-        "p25": 7.9000000059604645,
-        "p75": 8.300000004470348,
-        "min": 7.899999991059303,
-        "max": 8.5
+        "median": 8.299999997019768,
+        "p25": 8.25,
+        "p75": 8.350000001490116,
+        "min": 7.9000000059604645,
+        "max": 8.599999994039536
       }
     },
     "candidate": {
@@ -122,56 +122,56 @@
         "p25": 0.4000000059604645,
         "p75": 0.5,
         "min": 0.4000000059604645,
-        "max": 0.7000000029802322
+        "max": 0.5
       },
       "main.single.setMs": {
-        "median": 26.200000002980232,
-        "p25": 26.05000000447035,
-        "p75": 26.5,
-        "min": 25.799999997019768,
-        "max": 27.799999997019768
+        "median": 26.099999994039536,
+        "p25": 26,
+        "p75": 26.55000000447035,
+        "min": 25.900000005960464,
+        "max": 27.900000005960464
       },
       "main.single.getMs": {
-        "median": 15.5,
-        "p25": 15.450000002980232,
-        "p75": 15.75000000745058,
+        "median": 15.599999994039536,
+        "p25": 15.399999991059303,
+        "p75": 16,
         "min": 15.299999997019768,
-        "max": 16.799999997019768
+        "max": 16.600000008940697
       },
       "main.single.iterateMs": {
         "median": 1.5,
-        "p25": 1.5,
-        "p75": 1.6000000014901161,
+        "p25": 1.4500000029802322,
+        "p75": 1.5999999940395355,
         "min": 1.4000000059604645,
-        "max": 1.699999988079071
+        "max": 1.6000000089406967
       },
       "main.batch.setMs": {
-        "median": 6,
-        "p25": 5.799999997019768,
-        "p75": 6.050000004470348,
-        "min": 5.700000002980232,
-        "max": 6.200000002980232
+        "median": 5.899999991059303,
+        "p25": 5.8499999940395355,
+        "p75": 6.0999999940395355,
+        "min": 5.699999988079071,
+        "max": 6.299999997019768
       },
       "main.batch.getMs": {
         "median": 2.4000000059604645,
-        "p25": 2.3999999910593033,
-        "p75": 2.4500000029802322,
-        "min": 2.2000000029802322,
-        "max": 2.5
+        "p25": 2.3000000044703484,
+        "p75": 2.4000000059604645,
+        "min": 2.2999999970197678,
+        "max": 3.5
       },
       "main.batch.removeMs": {
-        "median": 12.200000002980232,
-        "p25": 10.949999995529652,
-        "p75": 12.699999995529652,
-        "min": 9.399999991059303,
-        "max": 13.900000005960464
+        "median": 11.900000005960464,
+        "p25": 10.5,
+        "p75": 12.649999991059303,
+        "min": 9.700000002980232,
+        "max": 13.600000008940697
       },
       "main.transactionMs": {
-        "median": 21.30000001192093,
-        "p25": 20.649999998509884,
-        "p75": 21.549999997019768,
-        "min": 20.400000005960464,
-        "max": 21.799999997019768
+        "median": 20.899999991059303,
+        "p25": 20.80000000447035,
+        "p75": 21.149999998509884,
+        "min": 20.299999997019768,
+        "max": 21.299999997019768
       }
     },
     "raw": {
@@ -180,80 +180,48 @@
           "main": {
             "readyMs": 0.5,
             "single": {
-              "setMs": 26.80000001192093,
-              "getMs": 15.699999988079071,
-              "iterateMs": 1.6000000089406967
-            },
-            "batch": {
-              "setMs": 6,
-              "getMs": 2.2000000029802322,
-              "removeMs": 9
-            },
-            "transactionMs": 7.9000000059604645
-          }
-        },
-        {
-          "main": {
-            "readyMs": 0.4000000059604645,
-            "single": {
-              "setMs": 27.099999994039536,
-              "getMs": 16.5,
-              "iterateMs": 1.6000000089406967
-            },
-            "batch": {
-              "setMs": 6.399999991059303,
-              "getMs": 2.7000000029802322,
-              "removeMs": 11.100000008940697
-            },
-            "transactionMs": 8.5
-          }
-        },
-        {
-          "main": {
-            "readyMs": 0.4000000059604645,
-            "single": {
-              "setMs": 27.30000001192093,
-              "getMs": 15.099999994039536,
-              "iterateMs": 1.5999999940395355
-            },
-            "batch": {
-              "setMs": 5.5999999940395355,
-              "getMs": 2.4000000059604645,
-              "removeMs": 11.399999991059303
-            },
-            "transactionMs": 7.9000000059604645
-          }
-        },
-        {
-          "main": {
-            "readyMs": 0.4000000059604645,
-            "single": {
-              "setMs": 26.200000002980232,
-              "getMs": 15.5,
+              "setMs": 26.5,
+              "getMs": 16.299999997019768,
               "iterateMs": 1.4000000059604645
             },
             "batch": {
-              "setMs": 6,
+              "setMs": 5.899999991059303,
               "getMs": 2.6000000089406967,
-              "removeMs": 12.399999991059303
+              "removeMs": 9.299999997019768
             },
-            "transactionMs": 8.200000002980232
+            "transactionMs": 8.299999997019768
+          }
+        },
+        {
+          "main": {
+            "readyMs": 0.5,
+            "single": {
+              "setMs": 26.200000002980232,
+              "getMs": 15.900000005960464,
+              "iterateMs": 1.5
+            },
+            "batch": {
+              "setMs": 6,
+              "getMs": 2.5,
+              "removeMs": 10.799999997019768
+            },
+            "transactionMs": 8.299999997019768
           }
         },
         {
           "main": {
             "readyMs": 0.4000000059604645,
             "single": {
-              "setMs": 26.700000002980232,
-              "getMs": 15.400000005960464,
-              "iterateMs": 1.5
+              "setMs": 26.099999994039536,
+              "getMs": 15.100000008940697,
+              "iterateMs": 1.3999999910593033
             },
             "batch": {
-              "setMs": 5.5,
-              "getMs": 2.5,
-              "removeMs": 12.599999994039536
+              "setMs": 5.899999991059303,
+              "getMs": 2.2999999970197678,
+              "removeMs": 10.900000005960464
             },
-            "transactionMs": 8.400000005960464
+            "transactionMs": 7.9000000059604645
           }
         },
         {
@@ -261,31 +229,63 @@
             "readyMs": 0.5,
             "single": {
               "setMs": 25.700000002980232,
-              "getMs": 15.600000008940697,
-              "iterateMs": 1.5
+              "getMs": 15.200000002980232,
+              "iterateMs": 1.4000000059604645
             },
             "batch": {
-              "setMs": 6,
-              "getMs": 2.2999999970197678,
-              "removeMs": 13
+              "setMs": 5.5999999940395355,
+              "getMs": 2.4000000059604645,
+              "removeMs": 12.200000002980232
             },
-            "transactionMs": 8.100000008940697
+            "transactionMs": 8.599999994039536
           }
         },
         {
           "main": {
-            "readyMs": 0.5999999940395355,
+            "readyMs": 0.4000000059604645,
             "single": {
-              "setMs": 25.5,
-              "getMs": 15.5,
-              "iterateMs": 1.3999999910593033
+              "setMs": 26.5,
+              "getMs": 14.900000005960464,
+              "iterateMs": 1.5
             },
             "batch": {
-              "setMs": 5.899999991059303,
-              "getMs": 2.5,
-              "removeMs": 13.100000008940697
+              "setMs": 5.800000011920929,
+              "getMs": 2.2999999970197678,
+              "removeMs": 12.599999994039536
             },
-            "transactionMs": 7.899999991059303
+            "transactionMs": 8.400000005960464
+          }
+        },
+        {
+          "main": {
+            "readyMs": 0.3999999910593033,
+            "single": {
+              "setMs": 25.5,
+              "getMs": 15.700000002980232,
+              "iterateMs": 1.5
+            },
+            "batch": {
+              "setMs": 6.200000002980232,
+              "getMs": 2.2999999970197678,
+              "removeMs": 13.200000002980232
+            },
+            "transactionMs": 8.200000002980232
+          }
+        },
+        {
+          "main": {
+            "readyMs": 0.5,
+            "single": {
+              "setMs": 26,
+              "getMs": 15.299999997019768,
+              "iterateMs": 1.4000000059604645
+            },
+            "batch": {
+              "setMs": 5.799999997019768,
+              "getMs": 2.4000000059604645,
+              "removeMs": 13.599999994039536
+            },
+            "transactionMs": 8.299999997019768
           }
         }
       ],
@@ -294,62 +294,14 @@
           "main": {
             "readyMs": 0.5,
             "single": {
-              "setMs": 27.799999997019768,
-              "getMs": 15.400000005960464,
-              "iterateMs": 1.5
-            },
-            "batch": {
-              "setMs": 5.799999997019768,
-              "getMs": 2.4000000059604645,
-              "removeMs": 9.399999991059303
-            },
-            "transactionMs": 20.5
-          }
-        },
-        {
-          "main": {
-            "readyMs": 0.7000000029802322,
-            "single": {
-              "setMs": 26.5,
-              "getMs": 15.5,
+              "setMs": 27.900000005960464,
+              "getMs": 15.299999997019768,
               "iterateMs": 1.5999999940395355
             },
             "batch": {
-              "setMs": 6.100000008940697,
-              "getMs": 2.3999999910593033,
-              "removeMs": 10.200000002980232
-            },
-            "transactionMs": 21.5
-          }
-        },
-        {
-          "main": {
-            "readyMs": 0.4000000059604645,
-            "single": {
-              "setMs": 26.200000002980232,
-              "getMs": 15.900000005960464,
-              "iterateMs": 1.699999988079071
-            },
-            "batch": {
-              "setMs": 5.700000002980232,
+              "setMs": 6.299999997019768,
               "getMs": 2.4000000059604645,
-              "removeMs": 11.699999988079071
-            },
-            "transactionMs": 20.400000005960464
-          }
-        },
-        {
-          "main": {
-            "readyMs": 0.4000000059604645,
-            "single": {
-              "setMs": 26.5,
-              "getMs": 15.299999997019768,
-              "iterateMs": 1.5
-            },
-            "batch": {
-              "setMs": 5.799999997019768,
-              "getMs": 2.5,
-              "removeMs": 12.200000002980232
+              "removeMs": 9.700000002980232
             },
             "transactionMs": 20.799999997019768
           }
@@ -358,16 +310,32 @@
           "main": {
             "readyMs": 0.5,
             "single": {
-              "setMs": 25.799999997019768,
-              "getMs": 15.600000008940697,
+              "setMs": 26.900000005960464,
+              "getMs": 15.399999991059303,
+              "iterateMs": 1.6000000089406967
+            },
+            "batch": {
+              "setMs": 6.199999988079071,
+              "getMs": 2.4000000059604645,
+              "removeMs": 9.799999997019768
+            },
+            "transactionMs": 20.299999997019768
+          }
+        },
+        {
+          "main": {
+            "readyMs": 0.4000000059604645,
+            "single": {
+              "setMs": 26,
+              "getMs": 16.600000008940697,
               "iterateMs": 1.5
             },
             "batch": {
-              "setMs": 6.200000002980232,
-              "getMs": 2.2000000029802322,
-              "removeMs": 12.599999994039536
+              "setMs": 5.899999991059303,
+              "getMs": 2.4000000059604645,
+              "removeMs": 11.200000002980232
             },
-            "transactionMs": 21.799999997019768
+            "transactionMs": 20.899999991059303
           }
         },
         {
@@ -375,15 +343,31 @@
             "readyMs": 0.4000000059604645,
             "single": {
               "setMs": 25.900000005960464,
-              "getMs": 16.799999997019768,
-              "iterateMs": 1.6000000089406967
+              "getMs": 15.399999991059303,
+              "iterateMs": 1.4000000059604645
             },
             "batch": {
               "setMs": 6,
-              "getMs": 2.3999999910593033,
-              "removeMs": 12.799999997019768
+              "getMs": 2.2999999970197678,
+              "removeMs": 11.900000005960464
             },
-            "transactionMs": 21.30000001192093
+            "transactionMs": 21.200000002980232
+          }
+        },
+        {
+          "main": {
+            "readyMs": 0.5,
+            "single": {
+              "setMs": 26.099999994039536,
+              "getMs": 15.700000002980232,
+              "iterateMs": 1.4000000059604645
+            },
+            "batch": {
+              "setMs": 5.699999988079071,
+              "getMs": 2.300000011920929,
+              "removeMs": 12.699999988079071
+            },
+            "transactionMs": 20.80000001192093
           }
         },
         {
@@ -391,15 +375,31 @@
             "readyMs": 0.4000000059604645,
             "single": {
               "setMs": 26.200000002980232,
-              "getMs": 15.5,
-              "iterateMs": 1.4000000059604645
+              "getMs": 16.299999997019768,
+              "iterateMs": 1.5999999940395355
             },
             "batch": {
-              "setMs": 6,
-              "getMs": 2.5,
-              "removeMs": 13.900000005960464
+              "setMs": 5.899999991059303,
+              "getMs": 3.5,
+              "removeMs": 12.599999994039536
             },
-            "transactionMs": 21.599999994039536
+            "transactionMs": 21.299999997019768
+          }
+        },
+        {
+          "main": {
+            "readyMs": 0.4000000059604645,
+            "single": {
+              "setMs": 26,
+              "getMs": 15.599999994039536,
+              "iterateMs": 1.5
+            },
+            "batch": {
+              "setMs": 5.799999997019768,
+              "getMs": 2.2999999970197678,
+              "removeMs": 13.600000008940697
+            },
+            "transactionMs": 21.099999994039536
           }
         }
       ]
@@ -407,36 +407,36 @@
   },
   "ratios": {
     "main.readyMs": {
-      "candidateToBaseline": 1,
-      "percentChange": 0
+      "candidateToBaseline": 0.800000011920929,
+      "percentChange": -19.999998807907104
     },
     "main.single.setMs": {
-      "candidateToBaseline": 0.9812734082417907,
-      "percentChange": -1.8726591758209379
+      "candidateToBaseline": 1,
+      "percentChange": 0
     },
     "main.single.getMs": {
-      "candidateToBaseline": 1,
-      "percentChange": 0
+      "candidateToBaseline": 1.0196078429462878,
+      "percentChange": 1.9607842946287823
     },
     "main.single.iterateMs": {
-      "candidateToBaseline": 1,
-      "percentChange": 0
+      "candidateToBaseline": 1.0714285668669914,
+      "percentChange": 7.142856686699149
     },
     "main.batch.setMs": {
       "candidateToBaseline": 1,
       "percentChange": 0
     },
     "main.batch.getMs": {
-      "candidateToBaseline": 0.9600000023841858,
-      "percentChange": -3.999999761581421
+      "candidateToBaseline": 1,
+      "percentChange": 0
     },
     "main.batch.removeMs": {
-      "candidateToBaseline": 0.9838709686916713,
-      "percentChange": -1.6129031308328694
+      "candidateToBaseline": 0.975409836315862,
+      "percentChange": -2.4590163684137982
     },
     "main.transactionMs": {
-      "candidateToBaseline": 2.629629628198791,
-      "percentChange": 162.96296281987912
+      "candidateToBaseline": 2.5180722889835834,
+      "percentChange": 151.80722889835835
     }
   },
   "releaseGate": {
@@ -444,58 +444,58 @@
     "metrics": {
       "main.batch.getMs": {
         "maxRatio": 1.35,
-        "baselineMedian": 2.5,
+        "baselineMedian": 2.4000000059604645,
         "candidateMedian": 2.4000000059604645,
-        "maximumCandidateMs": 3.375,
+        "maximumCandidateMs": 3.240000008046627,
         "passed": true
       },
       "main.batch.removeMs": {
         "maxRatio": 1.75,
-        "baselineMedian": 12.399999991059303,
-        "candidateMedian": 12.200000002980232,
-        "maximumCandidateMs": 21.69999998435378,
+        "baselineMedian": 12.200000002980232,
+        "candidateMedian": 11.900000005960464,
+        "maximumCandidateMs": 21.350000005215406,
         "passed": true
       },
       "main.batch.setMs": {
         "maxRatio": 1.35,
-        "baselineMedian": 6,
-        "candidateMedian": 6,
-        "maximumCandidateMs": 8.100000000000001,
+        "baselineMedian": 5.899999991059303,
+        "candidateMedian": 5.899999991059303,
+        "maximumCandidateMs": 7.96499998793006,
         "passed": true
       },
       "main.readyMs": {
         "maxAddedMs": 1,
-        "baselineMedian": 0.4000000059604645,
+        "baselineMedian": 0.5,
         "candidateMedian": 0.4000000059604645,
-        "maximumCandidateMs": 1.4000000059604645,
+        "maximumCandidateMs": 1.5,
         "passed": true
       },
       "main.single.getMs": {
         "maxRatio": 1.25,
-        "baselineMedian": 15.5,
-        "candidateMedian": 15.5,
-        "maximumCandidateMs": 19.375,
+        "baselineMedian": 15.299999997019768,
+        "candidateMedian": 15.599999994039536,
+        "maximumCandidateMs": 19.12499999627471,
         "passed": true
       },
       "main.single.iterateMs": {
         "maxAddedMs": 1,
-        "baselineMedian": 1.5,
+        "baselineMedian": 1.4000000059604645,
         "candidateMedian": 1.5,
-        "maximumCandidateMs": 2.5,
+        "maximumCandidateMs": 2.4000000059604645,
         "passed": true
       },
       "main.single.setMs": {
         "maxRatio": 1.25,
-        "baselineMedian": 26.700000002980232,
-        "candidateMedian": 26.200000002980232,
-        "maximumCandidateMs": 33.37500000372529,
+        "baselineMedian": 26.099999994039536,
+        "candidateMedian": 26.099999994039536,
+        "maximumCandidateMs": 32.62499999254942,
         "passed": true
       },
       "main.transactionMs": {
         "maxRatio": 5.5,
-        "baselineMedian": 8.100000008940697,
-        "candidateMedian": 21.30000001192093,
-        "maximumCandidateMs": 44.55000004917383,
+        "baselineMedian": 8.299999997019768,
+        "candidateMedian": 20.899999991059303,
+        "maximumCandidateMs": 45.64999998360872,
         "passed": true
       }
     }

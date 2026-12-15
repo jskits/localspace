@@ -1,3 +1,8 @@
+# Xcode 26.6 rejects the fmt 11.0.2 sources bundled with React Native 0.83.1.
+# Use the matching React Native release artifacts for the simulator fixture.
+ENV['RCT_USE_RN_DEP'] ||= '1'
+ENV['RCT_USE_PREBUILT_RNCORE'] ||= '1'
+
 # Resolve react_native_pods.rb with node to allow for hoisting
 require Pod::Executable.execute_command('node', ['-p',
   'require.resolve(

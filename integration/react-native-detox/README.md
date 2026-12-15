@@ -35,9 +35,13 @@ Then install fixture dependencies (from repository root):
 pnpm --filter localspace-detox-fixture install --prod=false
 ```
 
-Run iOS:
+The iOS fixture uses the prebuilt React Native core and dependencies for the
+locked version. CocoaPods downloads them from Maven Central. Run the following
+commands from the repository root with Xcode and applesimutils installed.
 
 ```bash
+cd integration/react-native-detox
+pnpm exec detox build-framework-cache
 bundle install
 cd ios && bundle exec pod install && cd ..
 pnpm run build:ios:detox

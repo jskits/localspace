@@ -219,6 +219,17 @@ async function main() {
     (error) =>
       error instanceof esm.LocalSpaceError && error.code === 'INVALID_CONFIG'
   );
+
+  await cjs.registerDriver(
+    { ...cjs.memoryDriver, getItem: async () => 'registered-by-app' },
+    { overwrite: true }
+  );
+  const duplicate = await import('../dist/index.esm.js?duplicate');
+  for (const bundle of [cjs, esm, duplicate]) {
+    const store = new bundle.LocalSpace(memoryOptions);
+    assert.equal(await store.getItem('key'), 'registered-by-app');
+    await store.close();
+  }
 }
 
 main().catch((error) => {

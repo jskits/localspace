@@ -284,6 +284,8 @@ const getGlobalDriverRegistry = (): DriverRegistry => {
     typeof existing === 'object' &&
     typeof (existing as DriverRegistry).register === 'function' &&
     typeof (existing as DriverRegistry).get === 'function' &&
+    typeof (existing as DriverRegistry).has === 'function' &&
+    typeof (existing as DriverRegistry).supports === 'function' &&
     typeof (existing as DriverRegistry).resolveSupport === 'function'
   ) {
     return existing as DriverRegistry;
@@ -296,10 +298,12 @@ const getGlobalDriverRegistry = (): DriverRegistry => {
       configurable: false,
       writable: false,
     });
+    return created;
   } catch {
-    // Fall back to module-local registry if globalThis is non-extensible.
+    // Fall back to module-local registry if globalThis is non-extensible or
+    // the symbol slot is occupied by a non-matching non-configurable value.
+    return created;
   }
-  return (scope[GLOBAL_DRIVER_REGISTRY_SYMBOL] as DriverRegistry) ?? created;
 };
 
 export const globalDriverRegistry = getGlobalDriverRegistry();
@@ -312,4 +316,6 @@ export const registerDriver = async (
 };
 
 export const registerBuiltInDriver = (driver: Driver): Promise<void> =>
-  globalDriverRegistry.register(driver, { overwrite: true });
+  globalDriverRegistry.has(driver._driver)
+    ? Promise.resolve()
+    : globalDriverRegistry.register(driver);

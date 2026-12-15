@@ -220,6 +220,40 @@ async function main() {
       error instanceof esm.LocalSpaceError && error.code === 'INVALID_CONFIG'
   );
 
+  // Operation metadata, transform ordering and transaction controls must
+  // cross the CJS/ESM boundary together.
+  for (const [host, plugins] of [
+    [cjs, esm],
+    [esm, cjs],
+  ]) {
+    const notifications = [];
+    const mixed = new host.LocalSpace({
+      name: 'mixed-transforms',
+      driver: host.default.MEMORY,
+      plugins: [
+        plugins.ttlPlugin({
+          keyTTL: { stale: 1 },
+          onExpire: (key) => notifications.push(key),
+        }),
+        plugins.compressionPlugin({ threshold: 1 }),
+        plugins.encryptionPlugin({ key: '0123456789abcdef' }),
+        { name: 'fallback', afterGet: (_key, value) => value ?? 'fallback' },
+      ],
+    });
+    const text = 'message'.repeat(500);
+    await mixed.setItem('live', text);
+    assert.equal(await mixed.getItem('live'), text);
+    await mixed.setItem('stale', text);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    await mixed.runTransaction('readwrite', async (scope) => {
+      assert.equal(await scope.get('stale'), null);
+      assert.deepEqual(notifications, []);
+    });
+    assert.deepEqual(notifications, ['stale']);
+    assert.deepEqual(await mixed.keys(), ['live']);
+    await mixed.close();
+  }
+
   await cjs.registerDriver(
     { ...cjs.memoryDriver, getItem: async () => 'registered-by-app' },
     { overwrite: true }

@@ -6,14 +6,14 @@ import type {
 
 export type BuiltInStorageTransformKind = 'encryption' | 'compression' | 'ttl';
 
-const STORAGE_TRANSFORM_KIND = Symbol(
-  'localspace.internal.storage-transform-kind'
+const STORAGE_TRANSFORM_KIND = Symbol.for(
+  'localspace.internal.storage-transform-kind.v3'
 );
-const BACKGROUND_TASK_CONTROLLER = Symbol(
-  'localspace.internal.background-task-controller'
+const BACKGROUND_TASK_CONTROLLER = Symbol.for(
+  'localspace.internal.background-task-controller.v3'
 );
-export const TTL_BACKGROUND_CLEANUP_OPERATION = Symbol(
-  'localspace.internal.ttl-background-cleanup'
+export const TTL_BACKGROUND_CLEANUP_OPERATION = Symbol.for(
+  'localspace.internal.ttl-background-cleanup.v3'
 );
 const STORAGE_TRANSFORM_KINDS = new Set<BuiltInStorageTransformKind>([
   'encryption',
@@ -47,10 +47,50 @@ export type TransactionScopeInternalControls = {
   onBeforeCommit: (callback: () => Promise<void> | void) => void;
 };
 
-const transactionScopeInternalControls = new WeakMap<
-  TransactionScope,
-  TransactionScopeInternalControls
->();
+type SharedPluginCapabilityMaps = {
+  transactionControls: WeakMap<
+    TransactionScope,
+    TransactionScopeInternalControls
+  >;
+  contextStates: WeakMap<PluginContext, PluginContextInternalState>;
+};
+
+const SHARED_CAPABILITY_MAPS_SYMBOL = Symbol.for(
+  'localspace.internal.plugin-capability-maps.v3'
+);
+
+const getSharedCapabilityMaps = (): SharedPluginCapabilityMaps => {
+  const scope = globalThis as Record<PropertyKey, unknown>;
+  const existing = scope[SHARED_CAPABILITY_MAPS_SYMBOL] as
+    | Partial<SharedPluginCapabilityMaps>
+    | undefined;
+  if (
+    existing &&
+    existing.transactionControls instanceof WeakMap &&
+    existing.contextStates instanceof WeakMap
+  ) {
+    return existing as SharedPluginCapabilityMaps;
+  }
+  const created: SharedPluginCapabilityMaps = {
+    transactionControls: new WeakMap(),
+    contextStates: new WeakMap(),
+  };
+  try {
+    Object.defineProperty(scope, SHARED_CAPABILITY_MAPS_SYMBOL, {
+      value: created,
+      enumerable: false,
+      configurable: false,
+      writable: false,
+    });
+    return created;
+  } catch {
+    return created;
+  }
+};
+
+const sharedCapabilityMaps = getSharedCapabilityMaps();
+const transactionScopeInternalControls =
+  sharedCapabilityMaps.transactionControls;
 
 export const setTransactionScopeInternalControls = (
   scope: TransactionScope,
@@ -70,10 +110,7 @@ type PluginContextInternalState = {
   removeStoredValues?: PluginStoredValueRemover;
 };
 
-const pluginContextInternalStates = new WeakMap<
-  PluginContext,
-  PluginContextInternalState
->();
+const pluginContextInternalStates = sharedCapabilityMaps.contextStates;
 
 const getPluginContextInternalState = (
   context: PluginContext

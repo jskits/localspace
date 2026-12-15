@@ -36,17 +36,33 @@ describe('release workflow contracts', () => {
     );
   });
 
-  it('runs manual iOS Detox against an exact integrity-checked RC tarball', () => {
+  it('requires an explicit choice of checkout or an exact registry RC for Detox', () => {
     expect(detoxWorkflow).toMatch(
-      /package_spec:\n\s+description:.*localspace@3\.0\.0-rc\.1\n\s+required: true/
+      /package_spec:\n\s+description:.*checkout.*localspace@\d+\.\d+\.\d+-rc\.\d+.*\n\s+required: true/
     );
+    expect(detoxWorkflow).toContain('PACKAGE_SPEC: ${{ inputs.package_spec }}');
+    expect(detoxWorkflow).toContain('args=(--package-spec "$PACKAGE_SPEC")');
+    expect(detoxWorkflow).toMatch(
+      /if \[\[ "\$PACKAGE_SPEC" == checkout \]\]; then\s+args=\(--from-checkout\)\s+fi/
+    );
+    expect(detoxWorkflow).toMatch(
+      /if \[\[ "\$PACKAGE_SPEC" == checkout \]\]; then\s+args=\(--candidate-commit "\$GITHUB_SHA"\)\s+fi/
+    );
+  });
+
+  it('installs and verifies the requested tarball before running iOS Detox', () => {
     expect(detoxWorkflow).toContain('scripts/prepare-detox-rc.mjs');
-    expect(detoxWorkflow).toContain('${{ inputs.package_spec }}');
     expect(detoxWorkflow).toContain('--expected-commit "$GITHUB_SHA"');
     expect(detoxWorkflow).toContain(
       'pnpm --filter localspace-detox-fixture add --save-exact "$RC_TARBALL"'
     );
     expect(detoxWorkflow).toContain('scripts/verify-detox-rc-install.mjs');
+    const verification = detoxWorkflow.indexOf(
+      'scripts/verify-detox-rc-install.mjs'
+    );
+    expect(detoxWorkflow.indexOf('pnpm run test:ios:detox')).toBeGreaterThan(
+      verification
+    );
     expect(detoxWorkflow).not.toContain('pnpm run build\n');
     expect(detoxWorkflow).not.toContain('app_exists');
   });

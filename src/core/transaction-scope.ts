@@ -1,7 +1,7 @@
 import type { TransactionScope } from '../types.js';
 
-const RUN_TRANSACTION_SCOPE_OPERATION = Symbol(
-  'localspace.internal.run-transaction-scope-operation'
+const RUN_TRANSACTION_SCOPE_OPERATION = Symbol.for(
+  'localspace.internal.run-transaction-scope-operation.v3'
 );
 
 export type DriverTransactionScope = TransactionScope & {

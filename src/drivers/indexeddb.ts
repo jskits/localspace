@@ -42,7 +42,30 @@ type IndexedDBDriverContext = LocalSpaceInstance &
 
 const DETECT_BLOB_SUPPORT_STORE = 'local-forage-detect-blob-support';
 let supportsBlobs: boolean | undefined;
-const dbContexts: Record<string, DbContext> = {};
+const INDEXEDDB_CONTEXTS_KEY = Symbol.for('localspace.indexeddbContexts.v3');
+
+const getSharedDbContexts = (): Record<string, DbContext> => {
+  const globalObj = globalThis as Record<
+    symbol,
+    Record<string, DbContext> | undefined
+  >;
+  const existing = globalObj[INDEXEDDB_CONTEXTS_KEY];
+  if (existing && typeof existing === 'object') {
+    return existing;
+  }
+  const created: Record<string, DbContext> = {};
+  try {
+    Object.defineProperty(globalObj, INDEXEDDB_CONTEXTS_KEY, {
+      value: created,
+      configurable: true,
+    });
+    return created;
+  } catch {
+    return created;
+  }
+};
+
+const dbContexts: Record<string, DbContext> = getSharedDbContexts();
 const DRIVER_NAME = 'asyncStorage';
 
 const READ_ONLY = 'readonly';

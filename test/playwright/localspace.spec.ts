@@ -43,6 +43,36 @@ test.describe('localspace browser interoperability', () => {
     });
   });
 
+  test('keeps IndexedDB transactions active across ESM copies', async ({
+    page,
+  }) => {
+    await page.goto('/');
+    const values = await page.evaluate(async (name) => {
+      const url = '/dist/index.esm.js';
+      const first = await import(url);
+      const second = await import(url + '?second');
+      const options = { name, driver: first.default.INDEXEDDB };
+      const a = new first.LocalSpace({
+        ...options,
+        drivers: [second.indexedDBDriver],
+      });
+      const b = new second.LocalSpace({
+        ...options,
+        drivers: [first.indexedDBDriver],
+      });
+      try {
+        await a.runTransaction('readwrite', (tx: any) => tx.set('n', 41));
+        await b.runTransaction('readwrite', async (tx: any) => {
+          await tx.set('n', (await tx.get('n')) + 1);
+        });
+        return await Promise.all([a.getItem('n'), b.getItem('n')]);
+      } finally {
+        await Promise.all([a.close(), b.close()]);
+      }
+    }, randomStoreName('idb_copies'));
+    expect(values).toEqual([42, 42]);
+  });
+
   test('bundled ESM tolerates a partial process shim', async ({ page }) => {
     await page.goto('/');
 

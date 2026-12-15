@@ -1,0 +1,545 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-15T17:15:28.964Z",
+  "baseline": {
+    "id": "localspace-2.1.0-published",
+    "gitRef": "v2.1.0",
+    "gitCommit": "0e860f32726676ea481d0056c7df03e688fd93b1",
+    "npm": "localspace@2.1.0"
+  },
+  "candidate": {
+    "gitCommit": "1daf1cc71d9900129653c4f656524c97df0e3a28",
+    "dirty": false,
+    "packageVersion": "3.1.0"
+  },
+  "environment": {
+    "node": "v24.16.0",
+    "playwright": "1.60.0",
+    "chromium": "148.0.7778.96",
+    "platform": "darwin",
+    "arch": "arm64"
+  },
+  "contract": {
+    "browser": "chromium",
+    "warmups": 1,
+    "samples": 7,
+    "main": {
+      "itemCount": 240,
+      "payloadBytes": 256,
+      "maxBatchSize": 48,
+      "transactionCount": 96
+    },
+    "releaseBudgets": {
+      "main.readyMs": {
+        "maxAddedMs": 1
+      },
+      "main.single.setMs": {
+        "maxRatio": 1.25
+      },
+      "main.single.getMs": {
+        "maxRatio": 1.25
+      },
+      "main.single.iterateMs": {
+        "maxAddedMs": 1
+      },
+      "main.batch.setMs": {
+        "maxRatio": 1.35
+      },
+      "main.batch.getMs": {
+        "maxRatio": 1.35
+      },
+      "main.batch.removeMs": {
+        "maxRatio": 1.75
+      },
+      "main.transactionMs": {
+        "maxRatio": 5.5
+      }
+    },
+    "legacyFeatureProbes": null
+  },
+  "performance": {
+    "baseline": {
+      "main.readyMs": {
+        "median": 0.4000000059604645,
+        "p25": 0.4000000059604645,
+        "p75": 0.5,
+        "min": 0.4000000059604645,
+        "max": 0.5999999940395355
+      },
+      "main.single.setMs": {
+        "median": 26.700000002980232,
+        "p25": 25.950000002980232,
+        "p75": 26.950000002980232,
+        "min": 25.5,
+        "max": 27.30000001192093
+      },
+      "main.single.getMs": {
+        "median": 15.5,
+        "p25": 15.450000002980232,
+        "p75": 15.649999998509884,
+        "min": 15.099999994039536,
+        "max": 16.5
+      },
+      "main.single.iterateMs": {
+        "median": 1.5,
+        "p25": 1.4500000029802322,
+        "p75": 1.6000000014901161,
+        "min": 1.3999999910593033,
+        "max": 1.6000000089406967
+      },
+      "main.batch.setMs": {
+        "median": 6,
+        "p25": 5.749999992549419,
+        "p75": 6,
+        "min": 5.5,
+        "max": 6.399999991059303
+      },
+      "main.batch.getMs": {
+        "median": 2.5,
+        "p25": 2.350000001490116,
+        "p75": 2.5500000044703484,
+        "min": 2.2000000029802322,
+        "max": 2.7000000029802322
+      },
+      "main.batch.removeMs": {
+        "median": 12.399999991059303,
+        "p25": 11.25,
+        "p75": 12.799999997019768,
+        "min": 9,
+        "max": 13.100000008940697
+      },
+      "main.transactionMs": {
+        "median": 8.100000008940697,
+        "p25": 7.9000000059604645,
+        "p75": 8.300000004470348,
+        "min": 7.899999991059303,
+        "max": 8.5
+      }
+    },
+    "candidate": {
+      "main.readyMs": {
+        "median": 0.4000000059604645,
+        "p25": 0.4000000059604645,
+        "p75": 0.5,
+        "min": 0.4000000059604645,
+        "max": 0.7000000029802322
+      },
+      "main.single.setMs": {
+        "median": 26.200000002980232,
+        "p25": 26.05000000447035,
+        "p75": 26.5,
+        "min": 25.799999997019768,
+        "max": 27.799999997019768
+      },
+      "main.single.getMs": {
+        "median": 15.5,
+        "p25": 15.450000002980232,
+        "p75": 15.75000000745058,
+        "min": 15.299999997019768,
+        "max": 16.799999997019768
+      },
+      "main.single.iterateMs": {
+        "median": 1.5,
+        "p25": 1.5,
+        "p75": 1.6000000014901161,
+        "min": 1.4000000059604645,
+        "max": 1.699999988079071
+      },
+      "main.batch.setMs": {
+        "median": 6,
+        "p25": 5.799999997019768,
+        "p75": 6.050000004470348,
+        "min": 5.700000002980232,
+        "max": 6.200000002980232
+      },
+      "main.batch.getMs": {
+        "median": 2.4000000059604645,
+        "p25": 2.3999999910593033,
+        "p75": 2.4500000029802322,
+        "min": 2.2000000029802322,
+        "max": 2.5
+      },
+      "main.batch.removeMs": {
+        "median": 12.200000002980232,
+        "p25": 10.949999995529652,
+        "p75": 12.699999995529652,
+        "min": 9.399999991059303,
+        "max": 13.900000005960464
+      },
+      "main.transactionMs": {
+        "median": 21.30000001192093,
+        "p25": 20.649999998509884,
+        "p75": 21.549999997019768,
+        "min": 20.400000005960464,
+        "max": 21.799999997019768
+      }
+    },
+    "raw": {
+      "baseline": [
+        {
+          "main": {
+            "readyMs": 0.5,
+            "single": {
+              "setMs": 26.80000001192093,
+              "getMs": 15.699999988079071,
+              "iterateMs": 1.6000000089406967
+            },
+            "batch": {
+              "setMs": 6,
+              "getMs": 2.2000000029802322,
+              "removeMs": 9
+            },
+            "transactionMs": 7.9000000059604645
+          }
+        },
+        {
+          "main": {
+            "readyMs": 0.4000000059604645,
+            "single": {
+              "setMs": 27.099999994039536,
+              "getMs": 16.5,
+              "iterateMs": 1.6000000089406967
+            },
+            "batch": {
+              "setMs": 6.399999991059303,
+              "getMs": 2.7000000029802322,
+              "removeMs": 11.100000008940697
+            },
+            "transactionMs": 8.5
+          }
+        },
+        {
+          "main": {
+            "readyMs": 0.4000000059604645,
+            "single": {
+              "setMs": 27.30000001192093,
+              "getMs": 15.099999994039536,
+              "iterateMs": 1.5999999940395355
+            },
+            "batch": {
+              "setMs": 5.5999999940395355,
+              "getMs": 2.4000000059604645,
+              "removeMs": 11.399999991059303
+            },
+            "transactionMs": 7.9000000059604645
+          }
+        },
+        {
+          "main": {
+            "readyMs": 0.4000000059604645,
+            "single": {
+              "setMs": 26.200000002980232,
+              "getMs": 15.5,
+              "iterateMs": 1.4000000059604645
+            },
+            "batch": {
+              "setMs": 6,
+              "getMs": 2.6000000089406967,
+              "removeMs": 12.399999991059303
+            },
+            "transactionMs": 8.200000002980232
+          }
+        },
+        {
+          "main": {
+            "readyMs": 0.4000000059604645,
+            "single": {
+              "setMs": 26.700000002980232,
+              "getMs": 15.400000005960464,
+              "iterateMs": 1.5
+            },
+            "batch": {
+              "setMs": 5.5,
+              "getMs": 2.5,
+              "removeMs": 12.599999994039536
+            },
+            "transactionMs": 8.400000005960464
+          }
+        },
+        {
+          "main": {
+            "readyMs": 0.5,
+            "single": {
+              "setMs": 25.700000002980232,
+              "getMs": 15.600000008940697,
+              "iterateMs": 1.5
+            },
+            "batch": {
+              "setMs": 6,
+              "getMs": 2.2999999970197678,
+              "removeMs": 13
+            },
+            "transactionMs": 8.100000008940697
+          }
+        },
+        {
+          "main": {
+            "readyMs": 0.5999999940395355,
+            "single": {
+              "setMs": 25.5,
+              "getMs": 15.5,
+              "iterateMs": 1.3999999910593033
+            },
+            "batch": {
+              "setMs": 5.899999991059303,
+              "getMs": 2.5,
+              "removeMs": 13.100000008940697
+            },
+            "transactionMs": 7.899999991059303
+          }
+        }
+      ],
+      "candidate": [
+        {
+          "main": {
+            "readyMs": 0.5,
+            "single": {
+              "setMs": 27.799999997019768,
+              "getMs": 15.400000005960464,
+              "iterateMs": 1.5
+            },
+            "batch": {
+              "setMs": 5.799999997019768,
+              "getMs": 2.4000000059604645,
+              "removeMs": 9.399999991059303
+            },
+            "transactionMs": 20.5
+          }
+        },
+        {
+          "main": {
+            "readyMs": 0.7000000029802322,
+            "single": {
+              "setMs": 26.5,
+              "getMs": 15.5,
+              "iterateMs": 1.5999999940395355
+            },
+            "batch": {
+              "setMs": 6.100000008940697,
+              "getMs": 2.3999999910593033,
+              "removeMs": 10.200000002980232
+            },
+            "transactionMs": 21.5
+          }
+        },
+        {
+          "main": {
+            "readyMs": 0.4000000059604645,
+            "single": {
+              "setMs": 26.200000002980232,
+              "getMs": 15.900000005960464,
+              "iterateMs": 1.699999988079071
+            },
+            "batch": {
+              "setMs": 5.700000002980232,
+              "getMs": 2.4000000059604645,
+              "removeMs": 11.699999988079071
+            },
+            "transactionMs": 20.400000005960464
+          }
+        },
+        {
+          "main": {
+            "readyMs": 0.4000000059604645,
+            "single": {
+              "setMs": 26.5,
+              "getMs": 15.299999997019768,
+              "iterateMs": 1.5
+            },
+            "batch": {
+              "setMs": 5.799999997019768,
+              "getMs": 2.5,
+              "removeMs": 12.200000002980232
+            },
+            "transactionMs": 20.799999997019768
+          }
+        },
+        {
+          "main": {
+            "readyMs": 0.5,
+            "single": {
+              "setMs": 25.799999997019768,
+              "getMs": 15.600000008940697,
+              "iterateMs": 1.5
+            },
+            "batch": {
+              "setMs": 6.200000002980232,
+              "getMs": 2.2000000029802322,
+              "removeMs": 12.599999994039536
+            },
+            "transactionMs": 21.799999997019768
+          }
+        },
+        {
+          "main": {
+            "readyMs": 0.4000000059604645,
+            "single": {
+              "setMs": 25.900000005960464,
+              "getMs": 16.799999997019768,
+              "iterateMs": 1.6000000089406967
+            },
+            "batch": {
+              "setMs": 6,
+              "getMs": 2.3999999910593033,
+              "removeMs": 12.799999997019768
+            },
+            "transactionMs": 21.30000001192093
+          }
+        },
+        {
+          "main": {
+            "readyMs": 0.4000000059604645,
+            "single": {
+              "setMs": 26.200000002980232,
+              "getMs": 15.5,
+              "iterateMs": 1.4000000059604645
+            },
+            "batch": {
+              "setMs": 6,
+              "getMs": 2.5,
+              "removeMs": 13.900000005960464
+            },
+            "transactionMs": 21.599999994039536
+          }
+        }
+      ]
+    }
+  },
+  "ratios": {
+    "main.readyMs": {
+      "candidateToBaseline": 1,
+      "percentChange": 0
+    },
+    "main.single.setMs": {
+      "candidateToBaseline": 0.9812734082417907,
+      "percentChange": -1.8726591758209379
+    },
+    "main.single.getMs": {
+      "candidateToBaseline": 1,
+      "percentChange": 0
+    },
+    "main.single.iterateMs": {
+      "candidateToBaseline": 1,
+      "percentChange": 0
+    },
+    "main.batch.setMs": {
+      "candidateToBaseline": 1,
+      "percentChange": 0
+    },
+    "main.batch.getMs": {
+      "candidateToBaseline": 0.9600000023841858,
+      "percentChange": -3.999999761581421
+    },
+    "main.batch.removeMs": {
+      "candidateToBaseline": 0.9838709686916713,
+      "percentChange": -1.6129031308328694
+    },
+    "main.transactionMs": {
+      "candidateToBaseline": 2.629629628198791,
+      "percentChange": 162.96296281987912
+    }
+  },
+  "releaseGate": {
+    "status": "passed",
+    "metrics": {
+      "main.batch.getMs": {
+        "maxRatio": 1.35,
+        "baselineMedian": 2.5,
+        "candidateMedian": 2.4000000059604645,
+        "maximumCandidateMs": 3.375,
+        "passed": true
+      },
+      "main.batch.removeMs": {
+        "maxRatio": 1.75,
+        "baselineMedian": 12.399999991059303,
+        "candidateMedian": 12.200000002980232,
+        "maximumCandidateMs": 21.69999998435378,
+        "passed": true
+      },
+      "main.batch.setMs": {
+        "maxRatio": 1.35,
+        "baselineMedian": 6,
+        "candidateMedian": 6,
+        "maximumCandidateMs": 8.100000000000001,
+        "passed": true
+      },
+      "main.readyMs": {
+        "maxAddedMs": 1,
+        "baselineMedian": 0.4000000059604645,
+        "candidateMedian": 0.4000000059604645,
+        "maximumCandidateMs": 1.4000000059604645,
+        "passed": true
+      },
+      "main.single.getMs": {
+        "maxRatio": 1.25,
+        "baselineMedian": 15.5,
+        "candidateMedian": 15.5,
+        "maximumCandidateMs": 19.375,
+        "passed": true
+      },
+      "main.single.iterateMs": {
+        "maxAddedMs": 1,
+        "baselineMedian": 1.5,
+        "candidateMedian": 1.5,
+        "maximumCandidateMs": 2.5,
+        "passed": true
+      },
+      "main.single.setMs": {
+        "maxRatio": 1.25,
+        "baselineMedian": 26.700000002980232,
+        "candidateMedian": 26.200000002980232,
+        "maximumCandidateMs": 33.37500000372529,
+        "passed": true
+      },
+      "main.transactionMs": {
+        "maxRatio": 5.5,
+        "baselineMedian": 8.100000008940697,
+        "candidateMedian": 21.30000001192093,
+        "maximumCandidateMs": 44.55000004917383,
+        "passed": true
+      }
+    }
+  },
+  "package": {
+    "baseline": {
+      "version": "2.1.0",
+      "integrity": "sha512-RtYVIpzO7cOWQ3FbwBzGwhbNSrVUPYIhqN/uORUNpbhb6USvBkQ9Lp1dkaMtIriyVOXQ4FFek5SKZNqYBdLw+Q==",
+      "shasum": "03744b0248d682a3112d84fe070cda0a04d97495",
+      "entryCount": 108,
+      "packedBytes": 594376,
+      "unpackedBytes": 2630510,
+      "groups": {
+        "(root)": {
+          "files": 3,
+          "bytes": 20311
+        },
+        "dist": {
+          "files": 86,
+          "bytes": 2352203
+        },
+        "src": {
+          "files": 19,
+          "bytes": 257996
+        }
+      }
+    },
+    "candidate": {
+      "version": "3.1.0",
+      "integrity": "sha512-2oBpAxw8xHCtH4qNaTO+x/thTP1r3dtGpIBQ1wxW54Bfw66bslBTbu9WjUEjW68xXP6yO5s8BE/QfbAKOEYMsw==",
+      "shasum": "ced5e326f3789af36b860715aba35a1c62000dfa",
+      "entryCount": 61,
+      "packedBytes": 541076,
+      "unpackedBytes": 2411730,
+      "groups": {
+        "(root)": {
+          "files": 3,
+          "bytes": 26079
+        },
+        "dist": {
+          "files": 58,
+          "bytes": 2385651
+        }
+      }
+    }
+  }
+}

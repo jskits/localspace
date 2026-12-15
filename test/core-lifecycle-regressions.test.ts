@@ -587,6 +587,43 @@ describe('core lifecycle, proxy, and registry regressions', () => {
     await instance.close();
   });
 
+  it.each(['getItems', 'keys', 'length', 'key'] as const)(
+    'tracks TTL visibility by key when a plugin reorders %s results',
+    async (operation) => {
+      const instance = new LocalSpace({
+        name: uniqueName('ttl-reorder'),
+        driver: localspace.MEMORY,
+        plugins: [
+          ttlPlugin({ keyTTL: { a: 1 } }),
+          {
+            name: 'reverse',
+            afterGetItems: (entries) =>
+              entries
+                .slice()
+                .reverse()
+                .map(({ key, value }) => ({ key, value: value ?? 'fallback' })),
+          },
+        ],
+      });
+      await instance.setItem('a', 1);
+      await instance.setItem('b', 2);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      if (operation === 'getItems') {
+        expect(await instance.getItems(['a', 'b'])).toEqual([
+          { key: 'b', value: 2 },
+          { key: 'a', value: null },
+        ]);
+      } else if (operation === 'keys') {
+        expect(await instance.keys()).toEqual(['b']);
+      } else if (operation === 'length') {
+        expect(await instance.length()).toBe(1);
+      } else {
+        expect(await instance.key(0)).toBe('b');
+      }
+      await instance.close();
+    }
+  );
+
   it('does not resurrect hidden expired values when logical afterGetItems renames keys', async () => {
     const prefixPlugin: LocalSpacePlugin = {
       name: 'key-renamer',

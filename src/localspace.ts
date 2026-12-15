@@ -1373,11 +1373,13 @@ export class LocalSpace implements LocalSpaceInstance {
         storageResult.items,
         'logical'
       );
+      const storageKeys = new Set(storageResult.entries.map(({ key }) => key));
       const result: BatchResponse<unknown> = [];
       for (let index = 0; index < logicalResult.entries.length; index++) {
         const entry = logicalResult.entries[index];
         const item = logicalResult.items[index];
         const storageEntryKey =
+          !storageKeys.has(entry.key) &&
           storageResult.entries.length === logicalResult.entries.length
             ? storageResult.entries[index]?.key
             : undefined;
@@ -1509,11 +1511,13 @@ export class LocalSpace implements LocalSpaceInstance {
       operation
     );
 
+    const storageKeys = new Set(storageResult.entries.map(({ key }) => key));
     const visibleEntries: Array<{ key: string; value: unknown }> = [];
     for (let index = 0; index < logicalResult.entries.length; index++) {
       const entry = logicalResult.entries[index];
       const item = logicalResult.items[index];
       const storageEntryKey =
+        !storageKeys.has(entry.key) &&
         storageResult.entries.length === logicalResult.entries.length
           ? storageResult.entries[index]?.key
           : undefined;

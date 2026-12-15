@@ -502,14 +502,17 @@ as `for (let i = 0; i < (await store.length()); i++) await store.key(i)` is
 O(n²); call `keys()` once, or use `iterate()`, instead. A background sweep is
 one such scan per `cleanupInterval`.
 
-Outside `runTransaction`, TTL removes an expired key only while it still holds
-the stored value that was read, so a fresh value written concurrently (for
-example by another tab or by the application while a sweep runs) survives.
-Drivers with native transactions perform the check and removal atomically;
-localStorage and React Native AsyncStorage re-read the key immediately before
-removing it. While a transaction is active on the same instance, removal is
-deferred: the expired value stays hidden and a later read or sweep removes it
-(and then calls `onExpire`).
+TTL checks that each expired key still holds the value it read before
+removing it. In a read-write transaction, the check and removal run together
+with respect to other writes on the same scope. A concurrent refresh survives
+and overlapping reads of the same expiry trigger at most one notification.
+A read-only scope hides expired values and leaves them in storage.
+
+Outside `runTransaction`, drivers with native transactions perform the check
+and removal atomically. localStorage and React Native AsyncStorage re-read the
+key immediately before removing it. If an ordinary read overlaps a transaction
+on the same instance, the read hides expired values and leaves removal and
+notification to a later read or sweep.
 
 ## Compression plugin
 

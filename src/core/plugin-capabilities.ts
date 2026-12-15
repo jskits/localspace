@@ -43,7 +43,10 @@ type PluginBackgroundTaskController = (
 export type PluginStoredValueRemover = (keys: string[]) => Promise<string[]>;
 
 export type TransactionScopeInternalControls = {
-  removeStoredValues: PluginStoredValueRemover;
+  removeStoredValues: (
+    keys: string[],
+    readValues?: ReadonlyMap<string, unknown>
+  ) => Promise<string[]>;
   onBeforeCommit: (callback: () => Promise<void> | void) => void;
 };
 
@@ -108,6 +111,7 @@ type PluginContextInternalState = {
   operation?: PluginInternalOperation;
   hiddenKeys?: Set<string>;
   removeStoredValues?: PluginStoredValueRemover;
+  readStoredValues?: Map<string, unknown>;
 };
 
 const pluginContextInternalStates = sharedCapabilityMaps.contextStates;
@@ -179,6 +183,18 @@ export const getPluginStoredValueRemover = (
   context: PluginContext
 ): PluginStoredValueRemover | null =>
   getPluginContextInternalState(context).removeStoredValues ?? null;
+
+export const setPluginReadStoredValues = (
+  context: PluginContext,
+  readValues: Map<string, unknown>
+): void => {
+  getPluginContextInternalState(context).readStoredValues = readValues;
+};
+
+export const getPluginReadStoredValues = (
+  context: PluginContext
+): ReadonlyMap<string, unknown> | undefined =>
+  getPluginContextInternalState(context).readStoredValues;
 
 export const markBuiltInStorageTransformPlugin = <T extends LocalSpacePlugin>(
   plugin: T,

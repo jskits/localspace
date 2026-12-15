@@ -33,6 +33,7 @@ import { createConfigSnapshot, normalizeConfigOptions } from './core/config.js';
 import {
   isPluginValueHidden,
   markPluginInternalOperation,
+  setPluginReadStoredValues,
   setPluginStoredValueRemover,
   setTransactionScopeInternalControls,
   type PluginBackgroundTaskPause,
@@ -1202,11 +1203,9 @@ export class LocalSpace implements LocalSpaceInstance {
       markPluginInternalOperation(context, internalOperation);
       const targetKey = await this._pluginManager.beforeGet(key, context);
       const driverValue = await original(targetKey);
-      if (!transactionScope) {
-        this._trackStoredValues(context, [
-          { key: targetKey, value: driverValue },
-        ]);
-      }
+      this._trackStoredValues(context, [
+        { key: targetKey, value: driverValue },
+      ]);
       const logicalValue = await this._pluginManager.afterGet(
         targetKey,
         driverValue as unknown,
@@ -1485,9 +1484,7 @@ export class LocalSpace implements LocalSpaceInstance {
       context.transactionScope
     );
     markPluginInternalOperation(readContext, internalOperation);
-    if (!readContext.transactionScope) {
-      this._trackStoredValues(readContext, storedEntries);
-    }
+    this._trackStoredValues(readContext, storedEntries);
     const prepared = this._pluginManager.prepareReadItems(
       storedEntries.map(({ key }) => key),
       readContext
@@ -1642,11 +1639,7 @@ export class LocalSpace implements LocalSpaceInstance {
             undefined,
             transactionScope
           );
-          if (!transactionScope) {
-            this._trackStoredValues(entryContext, [
-              { key, value: storedValue },
-            ]);
-          }
+          this._trackStoredValues(entryContext, [{ key, value: storedValue }]);
           const storageValue = await this._pluginManager.afterGet(
             key,
             storedValue,
@@ -1728,11 +1721,27 @@ export class LocalSpace implements LocalSpaceInstance {
           );
         };
         const validatingScope = {} as TransactionScope;
+        // A TTL comparison and its deletion must be indivisible relative to
+        // writes and other expirations on this same transaction. Only queue
+        // raw mutations so plugin hooks can still await nested scope calls.
+        let mutationTail =
+          hasPlugins && this._pluginManager.needsLogicalReadScan()
+            ? Promise.resolve()
+            : undefined;
+        const mutate = <T>(operation: () => Promise<T>): Promise<T> => {
+          if (!mutationTail) return operation();
+          const result = mutationTail.then(operation);
+          mutationTail = result.then(
+            () => undefined,
+            () => undefined
+          );
+          return result;
+        };
         const rawGet = ((key: string) => scope.get(key)) as RawDriverMethod;
-        const rawSet = ((key: string, value: unknown) =>
-          (scope.set as RawDriverMethod)(key, value)) as RawDriverMethod;
-        const rawRemove = ((key: string) =>
-          scope.remove(key)) as RawDriverMethod;
+        const rawSet: RawDriverMethod = (key: string, value: unknown) =>
+          mutate(() => (scope.set as RawDriverMethod)(key, value));
+        const rawRemove: RawDriverMethod = (key: string) =>
+          mutate(() => scope.remove(key));
         const rawKeys = (() => scope.keys()) as RawDriverMethod;
         const rawIterate = ((
           iterator: (
@@ -1741,17 +1750,24 @@ export class LocalSpace implements LocalSpaceInstance {
             iterationNumber: number
           ) => unknown
         ) => scope.iterate(iterator)) as RawDriverMethod;
-        const rawClear = (() => scope.clear()) as RawDriverMethod;
+        const rawClear: RawDriverMethod = () => mutate(() => scope.clear());
 
         setTransactionScopeInternalControls(validatingScope, {
-          removeStoredValues: async (keys: string[]) => {
-            if (mode !== 'readwrite') {
-              return [];
-            }
-            for (const key of keys) {
-              await rawRemove(key);
-            }
-            return keys;
+          removeStoredValues: async (keys, readValues) => {
+            if (mode !== 'readwrite' || !readValues) return [];
+            return mutate(async () => {
+              const removed: string[] = [];
+              for (const key of keys) {
+                if (
+                  readValues.has(key) &&
+                  storedValuesEqual(await scope.get(key), readValues.get(key))
+                ) {
+                  await scope.remove(key);
+                  removed.push(key);
+                }
+              }
+              return removed;
+            });
           },
           onBeforeCommit: (callback) => {
             beforeCommitCallbacks.push(callback);
@@ -1890,6 +1906,10 @@ export class LocalSpace implements LocalSpaceInstance {
       if (!readValues.has(key)) {
         readValues.set(key, value);
       }
+    }
+    if (context.transactionScope) {
+      setPluginReadStoredValues(context, readValues);
+      return;
     }
     setPluginStoredValueRemover(context, async (keys) => {
       // While a transaction holds this instance, its runner may be awaiting

@@ -112,6 +112,73 @@ describe('TTL expiry with concurrent writes', () => {
   });
 
   for (const driver of ['asyncStorage', 'memoryStorageWrapper'] as const) {
+    it.each(['get', 'keys', 'iterate'] as const)(
+      `keeps a refresh racing an expired transaction %s (${driver})`,
+      async (operation) => {
+        const { subtle, hold } = createGatedSubtle();
+        const onExpire = vi.fn();
+        const store = new LocalSpace({
+          name: `ttl-tx-refresh-${driver}-${operation}`,
+          driver,
+          plugins: [
+            ttlPlugin({ defaultTTL: 60_000, onExpire }),
+            encryptionPlugin({ key: 'k'.repeat(32), subtle }),
+          ],
+        });
+        const now = vi.spyOn(Date, 'now').mockReturnValue(Date.now() - 120_000);
+        try {
+          await store.setItem('session', 'old');
+        } finally {
+          now.mockRestore();
+        }
+        try {
+          await store.runTransaction('readwrite', async (scope) => {
+            const gate = hold();
+            const read =
+              operation === 'get'
+                ? scope.get('session')
+                : operation === 'keys'
+                  ? scope.keys()
+                  : scope.iterate(() => 'visible');
+            await gate.reached;
+            try {
+              await scope.set('session', 'fresh');
+            } finally {
+              gate.release();
+            }
+            expect(await read).toEqual(
+              operation === 'get' ? null : operation === 'keys' ? [] : undefined
+            );
+            expect(await scope.get('session')).toBe('fresh');
+          });
+          expect(await store.getItem('session')).toBe('fresh');
+          expect(onExpire).not.toHaveBeenCalled();
+        } finally {
+          await store.close();
+        }
+      }
+    );
+
+    it(`notifies once for overlapping reads of the same expiry (${driver})`, async () => {
+      const onExpire = vi.fn();
+      const store = new LocalSpace({
+        name: `ttl-tx-duplicate-${driver}`,
+        driver,
+        plugins: [ttlPlugin({ defaultTTL: 1, onExpire })],
+      });
+      await store.setItem('session', 'old');
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      await store.runTransaction('readwrite', async (scope) => {
+        const reads = await Promise.all([
+          scope.get('session'),
+          scope.get('session'),
+        ]);
+        expect(reads).toEqual([null, null]);
+      });
+      expect(onExpire).toHaveBeenCalledOnce();
+      await store.close();
+    });
+
     it(`does not block a transaction awaiting an expired read (${driver})`, async () => {
       const onExpire = vi.fn();
       const store = new LocalSpace({

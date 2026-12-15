@@ -14,6 +14,7 @@ import {
   readPluginEnvelope,
 } from '../core/plugin-envelope.js';
 import {
+  getPluginReadStoredValues,
   getPluginStoredValueRemover,
   getTransactionScopeInternalControls,
   hasPluginInternalOperation,
@@ -234,9 +235,8 @@ const dispatchExpireNotification = async (
 };
 
 /**
- * Removes expired keys and resolves to the keys actually removed. Outside a
- * transaction, a key is only removed while it still holds the expired value
- * that was read, so a concurrent write of a fresh value survives.
+ * Only remove keys that still hold the expired value that was read.
+ * Only keys actually removed should trigger a notification.
  */
 const removeExpiredKeys = async (
   keys: string[],
@@ -247,7 +247,10 @@ const removeExpiredKeys = async (
       context.transactionScope
     );
     if (controls) {
-      return controls.removeStoredValues(keys);
+      return controls.removeStoredValues(
+        keys,
+        getPluginReadStoredValues(context)
+      );
     }
     for (const key of keys) {
       await context.transactionScope.remove(key);

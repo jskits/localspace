@@ -68,4 +68,6 @@ pnpm run test:android:detox
   installed files against the archive. The artifact records its source,
   version, integrity and commit.
 - Android Detox can still be run locally with the commands above.
-- iOS job uses `macos-latest` and installs `applesimutils`.
+- The iOS job installs `applesimutils` on macOS 26. It uses arm64 by default.
+  Select `use_intel` to run the same checks on an Intel host if GitHub
+  reports limited arm64 capacity.

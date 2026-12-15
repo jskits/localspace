@@ -7,12 +7,16 @@ on:
         description: 'checkout for this commit, or an exact published RC such as localspace@3.1.0-rc.1'
         required: true
         type: string
+      use_intel:
+        description: 'Use an Intel simulator host when macOS arm64 capacity is limited'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: detox-ios-${{ inputs.package_spec }}
+  group: detox-ios-${{ inputs.package_spec }}-${{ inputs.use_intel }}
   cancel-in-progress: false
 
 env:
@@ -22,7 +26,7 @@ env:
 jobs:
   ios-sim:
     name: Detox iOS Simulator (${{ inputs.package_spec }})
-    runs-on: macos-latest
+    runs-on: ${{ inputs.use_intel && 'macos-26-intel' || 'macos-26' }}
     timeout-minutes: 75
     defaults:
       run:

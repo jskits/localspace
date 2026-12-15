@@ -135,3 +135,4 @@ test-results
 !/benchmark-results/e4-after-removal.json
 !/benchmark-results/release-3.0.0.json
 !/benchmark-results/release-3.0.1.json
+!/benchmark-results/release-3.1.0.json

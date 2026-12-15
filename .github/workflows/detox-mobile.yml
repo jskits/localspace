@@ -1,15 +1,18 @@
-name: Detox iOS RC E2E (manual)
+name: Detox iOS package E2E (manual)
 
 on:
   workflow_dispatch:
     inputs:
       package_spec:
-        description: Exact published RC, for example localspace@3.0.0-rc.1
+        description: 'checkout for this commit, or an exact published RC such as localspace@3.1.0-rc.1'
         required: true
         type: string
 
+permissions:
+  contents: read
+
 concurrency:
-  group: detox-ios-rc-${{ inputs.package_spec }}
+  group: detox-ios-${{ inputs.package_spec }}
   cancel-in-progress: false
 
 env:
@@ -47,30 +50,38 @@ jobs:
         working-directory: .
         run: pnpm install --frozen-lockfile
 
-      - name: Resolve and verify exact published RC tarball
+      - name: Prepare and verify the requested tarball
         id: rc
         working-directory: .
         env:
           PACKAGE_SPEC: ${{ inputs.package_spec }}
         run: |
           RC_OUTPUT_DIR="$RUNNER_TEMP/localspace-detox-rc-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          node scripts/prepare-detox-rc.mjs \
-            --package-spec "$PACKAGE_SPEC" \
+          args=(--package-spec "$PACKAGE_SPEC")
+          if [[ "$PACKAGE_SPEC" == checkout ]]; then
+            args=(--from-checkout)
+          fi
+          node scripts/prepare-detox-rc.mjs "${args[@]}" \
             --output-directory "$RC_OUTPUT_DIR" \
             --expected-commit "$GITHUB_SHA"
 
-      - name: Replace workspace dependency with exact RC tarball
+      - name: Install the exact tarball in the fixture
         working-directory: .
         env:
           RC_TARBALL: ${{ steps.rc.outputs.tarball_path }}
         run: pnpm --filter localspace-detox-fixture add --save-exact "$RC_TARBALL"
 
-      - name: Verify installed RC identity and package surface
+      - name: Verify installed package identity and entry points
         working-directory: .
         env:
+          PACKAGE_SPEC: ${{ inputs.package_spec }}
           RC_METADATA: ${{ steps.rc.outputs.metadata_path }}
         run: |
-          node scripts/verify-detox-rc-install.mjs \
+          args=()
+          if [[ "$PACKAGE_SPEC" == checkout ]]; then
+            args=(--candidate-commit "$GITHUB_SHA")
+          fi
+          node scripts/verify-detox-rc-install.mjs "${args[@]}" \
             --fixture "$DETOX_APP_DIR" \
             --metadata "$RC_METADATA"
 
@@ -112,11 +123,11 @@ jobs:
       - name: Run Detox tests on iOS simulator
         run: pnpm run test:ios:detox
 
-      - name: Upload RC identity and iOS artifacts
+      - name: Upload package identity and iOS artifacts
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: detox-ios-rc-${{ steps.rc.outputs.version || 'unresolved' }}
+          name: detox-ios-${{ inputs.package_spec == 'checkout' && 'checkout' || 'registry' }}-${{ steps.rc.outputs.version || 'unresolved' }}
           path: |
             ${{ steps.rc.outputs.metadata_path }}
             ${{ env.DETOX_APP_DIR }}/artifacts

@@ -14,6 +14,7 @@ import { parseArgs } from 'node:util';
 const { values } = parseArgs({
   options: {
     'package-spec': { type: 'string' },
+    'from-checkout': { type: 'boolean', default: false },
     'output-directory': { type: 'string' },
     'expected-commit': { type: 'string' },
   },
@@ -23,7 +24,11 @@ const { values } = parseArgs({
 const packageSpecifier = values['package-spec'];
 const outputDirectoryArgument = values['output-directory'];
 const expectedCommit = values['expected-commit'];
-assert.ok(packageSpecifier, '--package-spec is required.');
+const fromCheckout = values['from-checkout'];
+assert.ok(
+  fromCheckout ? packageSpecifier === undefined : packageSpecifier,
+  'Specify exactly one of --from-checkout or --package-spec.'
+);
 assert.ok(outputDirectoryArgument, '--output-directory is required.');
 assert.ok(expectedCommit, '--expected-commit is required.');
 assert.match(
@@ -32,15 +37,18 @@ assert.match(
   '--expected-commit must be the exact 40-character release commit.'
 );
 
-const versionMatch =
-  /^localspace@((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)-rc\.(?:0|[1-9]\d*))$/.exec(
-    packageSpecifier
+let expectedVersion;
+if (!fromCheckout) {
+  const versionMatch =
+    /^localspace@((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)-rc\.(?:0|[1-9]\d*))$/.exec(
+      packageSpecifier
+    );
+  assert.ok(
+    versionMatch,
+    'Detox requires an exact published specifier such as localspace@3.0.0-rc.1.'
   );
-assert.ok(
-  versionMatch,
-  'Detox requires an exact published specifier such as localspace@3.0.0-rc.1.'
-);
-const expectedVersion = versionMatch[1];
+  expectedVersion = versionMatch[1];
+}
 
 const outputDirectory = path.resolve(outputDirectoryArgument);
 mkdirSync(outputDirectory, { recursive: true });
@@ -72,10 +80,28 @@ const run = (command, arguments_) => {
   return result.stdout;
 };
 
+if (fromCheckout) {
+  assert.equal(
+    run('git', ['rev-parse', 'HEAD']).trim(),
+    expectedCommit,
+    'Checkout must match the requested candidate commit.'
+  );
+  assert.equal(
+    run('git', ['status', '--porcelain', '--untracked-files=no']).trim(),
+    '',
+    'Build the candidate from a clean checkout.'
+  );
+  expectedVersion = JSON.parse(
+    run('git', ['show', 'HEAD:package.json'])
+  ).version;
+  assert.match(expectedVersion, /^\d+\.\d+\.\d+$/);
+  run('pnpm', ['run', 'build']);
+}
+
 const packEntries = JSON.parse(
   run('npm', [
     'pack',
-    packageSpecifier,
+    fromCheckout ? '.' : packageSpecifier,
     '--json',
     '--pack-destination',
     outputDirectory,
@@ -98,32 +124,34 @@ assert.equal(
   'npm pack wrote outside the requested output directory.'
 );
 
-const registryDistribution = JSON.parse(
-  run('npm', ['view', packageSpecifier, 'dist', '--json'])
-);
-const registryGitCommit = JSON.parse(
-  run('npm', ['view', packageSpecifier, 'gitHead', '--json'])
-);
-assert.equal(
-  registryDistribution.integrity,
-  packEntry.integrity,
-  'Downloaded tarball integrity differs from npm registry metadata.'
-);
-assert.equal(
-  registryDistribution.shasum,
-  packEntry.shasum,
-  'Downloaded tarball shasum differs from npm registry metadata.'
-);
-assert.equal(
-  registryGitCommit,
-  expectedCommit,
-  'Published RC gitHead differs from the checked-out release commit.'
-);
-assert.equal(
-  registryDistribution.attestations?.provenance?.predicateType,
-  'https://slsa.dev/provenance/v1',
-  'Published RC does not expose npm provenance metadata.'
-);
+if (!fromCheckout) {
+  const registryDistribution = JSON.parse(
+    run('npm', ['view', packageSpecifier, 'dist', '--json'])
+  );
+  const registryGitCommit = JSON.parse(
+    run('npm', ['view', packageSpecifier, 'gitHead', '--json'])
+  );
+  assert.equal(
+    registryDistribution.integrity,
+    packEntry.integrity,
+    'Downloaded tarball integrity differs from npm registry metadata.'
+  );
+  assert.equal(
+    registryDistribution.shasum,
+    packEntry.shasum,
+    'Downloaded tarball shasum differs from npm registry metadata.'
+  );
+  assert.equal(
+    registryGitCommit,
+    expectedCommit,
+    'Published RC gitHead differs from the checked-out release commit.'
+  );
+  assert.equal(
+    registryDistribution.attestations?.provenance?.predicateType,
+    'https://slsa.dev/provenance/v1',
+    'Published RC does not expose npm provenance metadata.'
+  );
+}
 
 const packedPackageJson = JSON.parse(
   run('tar', ['-xOf', tarballPath, 'package/package.json'])
@@ -150,12 +178,13 @@ for (const requiredFile of [
 
 const metadataPath = path.join(outputDirectory, 'metadata.json');
 const metadata = {
-  packageSpecifier,
+  source: fromCheckout ? 'checkout' : 'registry',
+  packageSpecifier: packageSpecifier ?? 'checkout',
   name: packEntry.name,
   version: packEntry.version,
   integrity: packEntry.integrity,
   shasum: packEntry.shasum,
-  gitCommit: registryGitCommit,
+  gitCommit: expectedCommit,
   tarballPath,
 };
 writeFileSync(metadataPath, `${JSON.stringify(metadata, null, 2)}\n`);
@@ -175,5 +204,5 @@ if (process.env.GITHUB_OUTPUT) {
 }
 
 console.log(
-  `Prepared ${packageSpecifier}: ${metadata.integrity} (${metadata.shasum}) at ${tarballPath}.`
+  `Prepared ${metadata.packageSpecifier} at ${expectedCommit} with ${metadata.integrity} (${metadata.shasum}) at ${tarballPath}.`
 );

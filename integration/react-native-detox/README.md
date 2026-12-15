@@ -4,8 +4,9 @@ This is a real React Native fixture app used by the manual release workflow:
 
 - `.github/workflows/detox-mobile.yml`
 
-It validates an exact published `localspace@3.0.0-rc.N` tarball through
-`localspace/react-native` in iOS simulator runtime via Detox.
+It exercises the installed `localspace/react-native` tarball on an iOS
+simulator. The job builds a candidate from the selected commit or verifies
+an exact release candidate downloaded from the npm registry.
 
 ## What This App Tests
 
@@ -53,11 +54,14 @@ pnpm run test:android:detox
 ## Workflow Notes
 
 - GitHub workflow uses this directory as `DETOX_APP_DIR`.
-- Dispatch requires an exact published RC specifier such as
-  `localspace@3.0.0-rc.1`; ranges and dist-tags are rejected.
-- The workflow verifies npm integrity metadata, replaces the `workspace:*`
-  development link with that tarball, and checks the installed version/path
-  before building the app.
-- The iOS Detox workflow is a manual 3.0 release gate, not ordinary push CI.
+- To test a commit before publishing, dispatch the workflow with
+  `package_spec=checkout`. It builds a clean checkout and packs it locally.
+  This path does not publish to npm or prove registry provenance.
+- To certify an existing registry RC, supply its exact specifier, such as
+  `localspace@3.1.0-rc.1`, at the matching commit. This path also checks
+  npm integrity, provenance and gitHead. Ranges and dist-tags are rejected.
+- Both paths replace the `workspace:*` link with the tarball and verify the
+  installed files against the archive. The artifact records its source,
+  version, integrity and commit.
 - Android Detox can still be run locally with the commands above.
 - iOS job uses `macos-latest` and installs `applesimutils`.

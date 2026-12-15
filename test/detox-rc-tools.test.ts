@@ -43,6 +43,71 @@ describe('Detox RC package tools', () => {
     expect(result.stderr).toContain('exact published specifier');
   });
 
+  it('does not silently replace a registry RC with a local build', () => {
+    const result = spawnSync(
+      process.execPath,
+      [
+        'scripts/prepare-detox-rc.mjs',
+        '--from-checkout',
+        '--package-spec',
+        'localspace@3.1.0-rc.1',
+        '--output-directory',
+        temporaryDirectory(),
+        '--expected-commit',
+        '0'.repeat(40),
+      ],
+      { encoding: 'utf8' }
+    );
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('Specify exactly one');
+  });
+
+  it('requires explicit, matching checkout evidence for a stable candidate', () => {
+    const fixture = temporaryDirectory();
+    const metadata = path.join(fixture, 'metadata.json');
+    const gitCommit = 'a'.repeat(40);
+    writeFileSync(
+      metadata,
+      JSON.stringify({
+        name: 'localspace',
+        source: 'checkout',
+        version: '3.1.0',
+        gitCommit,
+        integrity: 'sha512-AAAA',
+        shasum: '0'.repeat(40),
+      })
+    );
+    writeFileSync(
+      path.join(fixture, 'package.json'),
+      JSON.stringify({
+        dependencies: { localspace: 'workspace:*' },
+      })
+    );
+    const verify = (...args: string[]) =>
+      spawnSync(
+        process.execPath,
+        [
+          'scripts/verify-detox-rc-install.mjs',
+          '--fixture',
+          fixture,
+          '--metadata',
+          metadata,
+          ...args,
+        ],
+        { encoding: 'utf8' }
+      );
+    for (const result of [
+      verify(),
+      verify('--candidate-commit', 'b'.repeat(40)),
+    ]) {
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).not.toContain('replace workspace:*');
+    }
+    expect(verify('--candidate-commit', gitCommit).stderr).toContain(
+      'replace workspace:*'
+    );
+  });
+
   it('accepts exact RC specifiers beyond 3.0.0 (for example 3.0.2-rc.1) past format validation', () => {
     const nonEmptyDirectory = temporaryDirectory();
     writeFileSync(path.join(nonEmptyDirectory, 'sentinel.txt'), 'occupied');

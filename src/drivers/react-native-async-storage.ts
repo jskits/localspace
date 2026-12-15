@@ -344,7 +344,10 @@ function isQuotaExceeded(error: unknown): boolean {
   }
 
   const candidate = error as { name?: unknown; message?: unknown; code?: unknown };
-  const text = `${String(candidate.name ?? '')} ${String(candidate.message ?? '')}`.toLowerCase();
+  const name = typeof candidate.name === 'string' ? candidate.name : '';
+  const message =
+    typeof candidate.message === 'string' ? candidate.message : '';
+  const text = `${name} ${message}`.toLowerCase();
   return (
     text.includes('quota') ||
     text.includes('sqlite_full') ||
@@ -354,6 +357,18 @@ function isQuotaExceeded(error: unknown): boolean {
     candidate.code === 1014
   );
 }
+
+const getQuotaErrorMessage = (error: unknown): string => {
+  if (
+    error &&
+    typeof error === 'object' &&
+    typeof (error as { message?: unknown }).message === 'string' &&
+    (error as { message: string }).message
+  ) {
+    return (error as { message: string }).message;
+  }
+  return 'Storage quota exceeded';
+};
 
 async function _initStorage(
   this: ReactNativeAsyncStorageDriverContext,
@@ -551,7 +566,7 @@ async function setItem<T>(
           throw toLocalSpaceError(
             error,
             'QUOTA_EXCEEDED',
-            (error as Error).message || 'Storage quota exceeded',
+            getQuotaErrorMessage(error),
             { driver: DRIVER_NAME, operation: 'setItem', key: normalizedKey }
           );
         }
@@ -616,7 +631,7 @@ function setItems<T>(
           throw toLocalSpaceError(
             error,
             'QUOTA_EXCEEDED',
-            (error as Error).message || 'Storage quota exceeded',
+            getQuotaErrorMessage(error),
             { driver: DRIVER_NAME, operation: 'setItems' }
           );
         }

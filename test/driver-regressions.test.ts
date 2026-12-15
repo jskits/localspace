@@ -350,6 +350,37 @@ describe('driver and serializer regressions', () => {
       await store.close();
     });
 
+    it.each(['setItem', 'setItems'] as const)(
+      'preserves native quota codes with non-string error fields in %s',
+      async (operation) => {
+        const { adapter } = createMemoryAsyncStorage();
+        const failure = {
+          code: 22,
+          name: Object.create(null),
+          message: Object.create(null),
+        };
+        adapter.setItem = adapter.multiSet = async () => {
+          throw failure;
+        };
+        const store = await createReactNativeInstance(localspace, {
+          name: uniqueName('rn-quota'),
+          reactNativeAsyncStorage: adapter,
+        });
+        try {
+          const write = operation === 'setItem'
+            ? store.setItem('key', 1)
+            : store.setItems([{ key: 'key', value: 1 }]);
+          await expect(write).rejects.toMatchObject({
+            code: 'QUOTA_EXCEEDED',
+            message: 'Storage quota exceeded',
+            details: { operation },
+          });
+        } finally {
+          await store.close();
+        }
+      }
+    );
+
     it('fixes RN dropInstance({ storeName }), failed store-registry retry, empty batch calls, and native quota error codes', async () => {
       const { adapter, setFailRegistryOnce, setNextSetError, getMultiCounts } =
         createMemoryAsyncStorage();

@@ -2,6 +2,26 @@
 
 ## [Unreleased]
 
+## [3.1.0] - 2026-12-16
+
+### Added
+
+- `encryptionPlugin` accepts `bindStorageKey: 'strict'` to reject unbound ciphertexts. For existing data, use `bindStorageKey: true` to read and rewrite unbound values before switching to strict mode. Bound values remain incompatible with 3.0.0 and the 2.1.x rollback bridge.
+
+### Changed
+
+- The package now declares Node.js 22 or later. CommonJS and ESM consumers can use the published TypeScript declarations without the DOM library.
+- Write types catch nested symbol keys that runtime validation already rejects.
+
+### Fixed
+
+- Driver selection now coordinates with `ready()` and pending operations. A failed instance-scoped driver can no longer silently select a global driver with the same name.
+- Multiple copies of LocalSpace in one JavaScript realm share driver registrations, memory stores, transaction queues, and built-in plugin metadata. Loading a second copy preserves application driver overrides.
+- IndexedDB serializes store creation and removal, preserves requested database versions across queued opens, and recovers after failed upgrades. Memory transactions preserve key order on commit.
+- localStorage batch rollback frees space before restoring larger values. React Native AsyncStorage coordinates named store registrations across bundles and handles quota errors with non-string native fields.
+- TTL cleanup preserves values refreshed inside transactions, matches reordered batch results by key, and continues background sweeps past malformed records. Failed plugin initialization retries stop timers they started.
+- Encryption handles cross-realm PBKDF2 input and transferred key buffers. Batch writes recognize cross-realm maps without invoking user-defined type hooks. The serializer preserves tildes in Blob media types.
+
 ## [3.0.1] - 2026-09-29
 
 ### Security

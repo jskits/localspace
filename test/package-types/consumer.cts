@@ -230,6 +230,13 @@ const typecheckRemovedApis = (): void => {
     // @ts-expect-error strictTransactions was a 2.1 migration-only option
     strictTransactions: true,
   };
+  const symbolField = { id: 1, [Symbol.iterator]: 'hidden' };
+  // @ts-expect-error storage ignores neither symbol keys nor nested ones
+  void instance.setItem('nested-symbol', { user: symbolField });
+  // @ts-expect-error nested arrays must not bypass symbol-key validation
+  void instance.setItem('array-symbol', { users: [symbolField] });
+  // @ts-expect-error batch values use the same recursive check
+  void instance.setItems([{ key: 'symbol', value: { user: symbolField } }]);
   // @ts-expect-error Date is outside the 3.0 StorageValue contract
   void instance.setItem('date', new Date());
   // @ts-expect-error undefined is outside the 3.0 StorageValue contract

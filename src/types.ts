@@ -57,6 +57,22 @@ type UnsupportedStorageObject =
   | BlobLike
   | ((...args: never[]) => unknown);
 
+// Bound the key scan for recursive JSON types. Runtime validation checks
+// every level, including values supplied as any or through an index signature.
+type SymbolCheckDepth = [never, 0, 1, 2, 3, 4, 5, 6];
+
+type HasSymbolKey<T, Depth extends number = 6> = [Depth] extends [never]
+  ? false
+  : T extends StoragePrimitive | StorageBinary
+    ? false
+    : T extends readonly (infer Item)[]
+      ? HasSymbolKey<Item, SymbolCheckDepth[Depth]>
+      : T extends object
+        ? [keyof T & symbol] extends [never]
+          ? HasSymbolKey<T[keyof T], SymbolCheckDepth[Depth]>
+          : true
+        : false;
+
 /**
  * Recursively checks the serializable shape of an application DTO without
  * requiring an index signature. Runtime validation remains authoritative for
@@ -76,11 +92,13 @@ type StorageValueInputShape<T> = T extends StoragePrimitive | StorageBinary
           }
         : never;
 
-export type StorageValueInput<T> = [T] extends [StorageValue]
-  ? [keyof T & symbol] extends [never]
-    ? T
-    : StorageValueInputShape<T>
-  : StorageValueInputShape<T>;
+export type StorageValueInput<T> = 0 extends 1 & T
+  ? T
+  : [T] extends [StorageValue]
+    ? true extends HasSymbolKey<T>
+      ? StorageValueInputShape<T>
+      : T
+    : StorageValueInputShape<T>;
 
 /**
  * Configuration options for localspace

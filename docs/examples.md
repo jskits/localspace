@@ -256,11 +256,12 @@ async function cachedFetch<T extends StorageValue>(
   const data = (await response.json()) as T;
 
   // Cache the response
-  await apiCache.setItem(cacheKey, {
+  const cachedEntry: CachedResponse<StorageValue> = {
     data,
     fetchedAt: Date.now(),
     staleAt: Date.now() + (options?.ttl ?? 60_000), // Stale after 1 minute
-  });
+  };
+  await apiCache.setItem(cacheKey, cachedEntry);
 
   return data;
 }
@@ -269,12 +270,13 @@ async function revalidateInBackground(url: string, cacheKey: string) {
   try {
     const response = await fetch(url);
     if (response.ok) {
-      const data = await response.json();
-      await apiCache.setItem(cacheKey, {
+      const data = (await response.json()) as StorageValue;
+      const cachedEntry: CachedResponse<StorageValue> = {
         data,
         fetchedAt: Date.now(),
         staleAt: Date.now() + 60_000,
-      });
+      };
+      await apiCache.setItem(cacheKey, cachedEntry);
     }
   } catch {
     // Silent failure for background revalidation

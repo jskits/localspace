@@ -95,6 +95,21 @@ describe('driver and serializer regressions', () => {
       await b.close();
     });
 
+    it('preserves the version requested by a queued initializer', async () => {
+      const name = uniqueName('idb-queued-version');
+      const options = { name, driver: localspace.INDEXEDDB };
+      const a = new LocalSpace({ ...options, storeName: 'a', version: 2 });
+      const b = new LocalSpace({ ...options, storeName: 'b', version: 11 });
+      try {
+        await Promise.all([a.ready(), b.ready()]);
+        const databases = await indexedDB.databases();
+        expect(databases.find((db) => db.name === name)?.version).toBe(11);
+      } finally {
+        await a.dropInstance({ name });
+        await Promise.all([a.close(), b.close()]);
+      }
+    });
+
     it('does not deadlock future instances when dropInstance({ name, storeName }) targets a DB with zero active instances', async () => {
       const dbA = uniqueName('idb-drop-caller');
       const dbB = uniqueName('idb-drop-target');

@@ -844,6 +844,9 @@ async function _initStorage(
     const db = await getConnection(dbInfo, false);
     dbInfo.db = db;
 
+    // Earlier initializers publish their live version to every attached
+    // instance, including this one while it was waiting in the queue.
+    dbInfo.version = config.version;
     const defaultVersion = self._defaultConfig.version ?? 1;
     if (isUpgradeNeeded(dbInfo, defaultVersion)) {
       const upgradedDb = await getConnection(dbInfo, true);

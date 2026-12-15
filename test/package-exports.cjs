@@ -134,7 +134,24 @@ async function main() {
     }
   }
 
+  // Keep the first bundle's store alive while the other bundle is loaded.
+  const memoryOptions = { name: 'dual-memory', driver: cjs.default.MEMORY };
+  const cjsMemory = new cjs.LocalSpace(memoryOptions);
+  await cjsMemory.setItem('n', 41);
   const esm = await import('localspace');
+  const esmMemory = new esm.LocalSpace({
+    ...memoryOptions,
+    drivers: [esm.memoryDriver],
+  });
+  assert.equal(await esmMemory.getItem('n'), 41);
+  await esmMemory.runTransaction('readwrite', async (tx) => {
+    await tx.set('n', (await tx.get('n')) + 1);
+  });
+  assert.equal(await cjsMemory.getItem('n'), 42);
+  await esmMemory.close();
+  assert.equal(await cjsMemory.getItem('n'), 42);
+  await cjsMemory.close();
+
   assert.equal(typeof esm.LocalSpace, 'function');
   assert.equal(typeof esm.default?.setItem, 'function');
   assert.equal(typeof esm.default?.capabilities, 'function');

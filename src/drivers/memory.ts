@@ -38,12 +38,52 @@ type MemoryDriverContext = LocalSpaceInstance &
   };
 
 const DRIVER_NAME = 'memoryStorageWrapper';
-const memoryDatabases = new Map<string, Map<string, MemoryStore>>();
 type MemoryStoreScheduler = {
   tail: Promise<void>;
 };
-const memoryStoreSchedulers = new WeakMap<MemoryStore, MemoryStoreScheduler>();
-const memoryStoreRefCounts = new WeakMap<MemoryStore, number>();
+type SharedMemoryState = {
+  databases: Map<string, Map<string, MemoryStore>>;
+  schedulers: WeakMap<MemoryStore, MemoryStoreScheduler>;
+  refCounts: WeakMap<MemoryStore, number>;
+};
+
+const MEMORY_STATE_SYMBOL = Symbol.for('localspace.memoryState.v3');
+
+const getSharedMemoryState = (): SharedMemoryState => {
+  const scope = globalThis as Record<PropertyKey, unknown>;
+  const existing = scope[MEMORY_STATE_SYMBOL] as
+    | Partial<SharedMemoryState>
+    | undefined;
+  if (
+    existing &&
+    existing.databases instanceof Map &&
+    existing.schedulers instanceof WeakMap &&
+    existing.refCounts instanceof WeakMap
+  ) {
+    return existing as SharedMemoryState;
+  }
+  const created: SharedMemoryState = {
+    databases: new Map(),
+    schedulers: new WeakMap(),
+    refCounts: new WeakMap(),
+  };
+  try {
+    Object.defineProperty(scope, MEMORY_STATE_SYMBOL, {
+      value: created,
+      enumerable: false,
+      configurable: false,
+      writable: false,
+    });
+    return created;
+  } catch {
+    return created;
+  }
+};
+
+const sharedMemoryState = getSharedMemoryState();
+const memoryDatabases = sharedMemoryState.databases;
+const memoryStoreSchedulers = sharedMemoryState.schedulers;
+const memoryStoreRefCounts = sharedMemoryState.refCounts;
 
 const pruneStoreIfUnused = (name: string, storeName: string): void => {
   const database = memoryDatabases.get(name);

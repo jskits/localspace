@@ -15,6 +15,7 @@ import {
 const hasOwn = Object.prototype.hasOwnProperty;
 const functionToString = Function.prototype.toString;
 const nativeObjectSource = functionToString.call(Object);
+const nativeArraySource = functionToString.call(Array);
 const dateGetTime = Date.prototype.getTime;
 const mapSize = Object.getOwnPropertyDescriptor(Map.prototype, 'size')!.get!;
 const setSize = Object.getOwnPropertyDescriptor(Set.prototype, 'size')!.get!;
@@ -103,19 +104,41 @@ const hasReservedPluginEnvelopeHeader = (value: unknown): boolean => {
   );
 };
 
-const hasPlainObjectPrototype = (value: object): boolean => {
-  const prototype = Object.getPrototypeOf(value);
-  if (prototype === null) return false;
+const isRootObjectPrototype = (prototype: object): boolean => {
+  if (prototype === Object.prototype) return true;
+  if (Object.getPrototypeOf(prototype) !== null) return false;
   const constructorDescriptor = Object.getOwnPropertyDescriptor(
     prototype,
     'constructor'
   );
   return (
-    Object.getPrototypeOf(prototype) === null &&
     !!constructorDescriptor &&
     'value' in constructorDescriptor &&
     typeof constructorDescriptor.value === 'function' &&
     functionToString.call(constructorDescriptor.value) === nativeObjectSource
+  );
+};
+
+const hasPlainObjectPrototype = (value: object): boolean => {
+  const prototype = Object.getPrototypeOf(value);
+  return prototype !== null && isRootObjectPrototype(prototype);
+};
+
+const hasPlainArrayPrototype = (value: unknown[]): boolean => {
+  const prototype = Object.getPrototypeOf(value);
+  if (prototype === Array.prototype) return true;
+  if (!prototype) return false;
+  const parent = Object.getPrototypeOf(prototype);
+  if (!parent || !isRootObjectPrototype(parent)) return false;
+  const constructorDescriptor = Object.getOwnPropertyDescriptor(
+    prototype,
+    'constructor'
+  );
+  return (
+    !!constructorDescriptor &&
+    'value' in constructorDescriptor &&
+    typeof constructorDescriptor.value === 'function' &&
+    functionToString.call(constructorDescriptor.value) === nativeArraySource
   );
 };
 
@@ -181,6 +204,9 @@ const findStorageValueIssue = (
   ancestors.add(value);
   try {
     if (Array.isArray(value)) {
+      if (!hasPlainArrayPrototype(value)) {
+        return issue(path, 'only plain arrays are supported', value);
+      }
       for (const property of Reflect.ownKeys(value)) {
         if (property === 'length') continue;
         if (typeof property === 'symbol') {
@@ -191,6 +217,14 @@ const findStorageValueIssue = (
           );
         }
         if (!/^(0|[1-9]\d*)$/.test(property)) {
+          return issue(
+            propertyPath(path, property),
+            'custom array properties are not supported',
+            value
+          );
+        }
+        const index = Number(property);
+        if (!Number.isSafeInteger(index) || index >= value.length) {
           return issue(
             propertyPath(path, property),
             'custom array properties are not supported',

@@ -34,6 +34,7 @@ import {
   isPluginValueHidden,
   markPluginInternalOperation,
   setPluginStoredValueRemover,
+  setTransactionScopeInternalControls,
   type PluginBackgroundTaskPause,
   type PluginInternalOperation,
 } from './core/plugin-capabilities.js';
@@ -43,6 +44,7 @@ import {
   validateStorageValueWrite,
 } from './core/storage-value.js';
 import {
+  cloneDriverDefinition,
   DriverRegistry,
   globalDriverRegistry,
   registerBuiltInDriver,
@@ -157,6 +159,7 @@ type LifecycleScope<TInstance> = {
     lifecycle: LifecycleCallback,
     callback: () => T
   ): Promise<Awaited<T>>;
+  invokeSync<T>(lifecycle: LifecycleCallback, callback: () => T): T;
 };
 
 type LifecycleReceiverContext = Map<PropertyKey, unknown>;
@@ -318,11 +321,27 @@ export class LocalSpace implements LocalSpaceInstance {
         this._createLifecycleInvocation(lifecycle),
     });
 
+    // Validate every construction-scoped driver synchronously before starting
+    // async _support() checks so a later invalid driver cannot orphan an
+    // earlier driver's rejected support promise.
+    const seenDriverNames = new Set<string>();
+    for (const driver of drivers) {
+      const snapshot = cloneDriverDefinition(driver);
+      if (seenDriverNames.has(snapshot._driver)) {
+        throw createLocalSpaceError(
+          'DRIVER_COMPLIANCE',
+          `Driver "${snapshot._driver}" is already registered in this scope.`,
+          { driver: snapshot._driver, reason: 'duplicate-driver' }
+        );
+      }
+      seenDriverNames.add(snapshot._driver);
+    }
+
     const driverInitializationPromises = drivers.map((driver) =>
-      this._driverRegistry.register(driver)
+      this._driverRegistry.register(driver).catch(() => undefined)
     );
     const waitForDrivers = Promise.all([
-      BuiltInDriverInitialization,
+      BuiltInDriverInitialization.catch(() => undefined),
       ...driverInitializationPromises,
     ]).then(() => undefined);
 
@@ -597,221 +616,246 @@ export class LocalSpace implements LocalSpaceInstance {
     this._assertNotLifecycleReentrant('setDriver');
     this._assertOpen('setDriver');
     const isDefaultDriverSelection = this._isRunningDefaultDriverSelection;
-    if (!isDefaultDriverSelection) {
-      this._assertLifecycleIdle('setDriver');
-    }
-    // Wait for driver initialization to complete before checking support
-    // Skip waiting if this is being called from _runDefaultDriverSelection to avoid deadlock
-    if (this._pendingDriverInitialization && !isDefaultDriverSelection) {
-      await this._pendingDriverInitialization.catch(() => undefined);
-      this._assertOpen('setDriver');
-    }
-
-    if (this._driverTransition) {
-      await this._driverTransition.catch(() => undefined);
-      this._assertOpen('setDriver');
-    }
-
+    let backgroundTasks: PluginBackgroundTaskPause | null = null;
     if (!isDefaultDriverSelection) {
       this._manualDriverOverride = true;
-    }
-
-    if (!isArray(drivers)) {
-      drivers = [drivers];
-    }
-
-    const requestedDrivers = drivers as string[];
-    const supportedDrivers =
-      await this._resolveSupportedDrivers(requestedDrivers);
-    this._assertOpen('setDriver');
-    if (this._driverTransition) {
-      await this._driverTransition.catch(() => undefined);
-      this._assertOpen('setDriver');
-    }
-    if (!isDefaultDriverSelection) {
-      this._assertLifecycleIdle('setDriver');
-    }
-    if (supportedDrivers.length === 0) {
-      const error = createDriverUnavailableError(requestedDrivers);
-      const rejection = Promise.resolve().then<never>(() => {
-        throw error;
-      });
-      this._driverSet = rejection;
-      return rejection;
-    }
-
-    const previousInitialization = this._ready;
-    const previousDriverSet = this._driverSet;
-
-    const setDriverToConfig = () => {
-      this.#config.driver = this.driver() ?? undefined;
-    };
-
-    const extendSelfWithDriver = async (driver: Driver) => {
-      const session = this._createDriverSession(driver);
-      this._activeDriverSession = session;
-      this._driverInitialized = false;
-      this._capabilitiesSnapshot = null;
-      this._driver = driver._driver;
-      setDriverToConfig();
-
+      backgroundTasks = this._pluginManager.pauseBackgroundTasks();
       try {
-        await session.initialize();
-        session.syncFacade();
-        this._capabilitiesSnapshot = session.resolveCapabilities();
-        this._driverInitialized = true;
+        if (backgroundTasks.pending) {
+          await backgroundTasks.settled;
+          this._assertOpen('setDriver');
+        }
+        this._assertLifecycleIdle('setDriver');
       } catch (error) {
-        if (session.close) {
-          const failedInitializationCleanup: DriverCleanup = {
-            driver: driver._driver,
-            close: session.close,
-          };
-          try {
-            await failedInitializationCleanup.close();
-          } catch {
-            // Preserve the initialization failure that triggered cleanup.
-            this._pendingDriverCleanups.push(failedInitializationCleanup);
-          }
+        if (!this._closed) {
+          backgroundTasks.resume();
         }
-        if (this._activeDriverSession === session) {
-          this._activeDriverSession = null;
+        throw error;
+      }
+    }
+
+    let transitionOwnsBackgroundTasks = false;
+    try {
+      // Wait for driver initialization to complete before checking support.
+      // Skip waiting if this is being called from _runDefaultDriverSelection to avoid deadlock.
+      if (this._pendingDriverInitialization && !isDefaultDriverSelection) {
+        await this._pendingDriverInitialization.catch(() => undefined);
+        this._assertOpen('setDriver');
+      }
+
+      while (this._getDriverTransition()) {
+        await this._getDriverTransition()!.catch(() => undefined);
+        this._assertOpen('setDriver');
+      }
+
+      if (!isArray(drivers)) {
+        drivers = [drivers];
+      }
+
+      const requestedDrivers = drivers as string[];
+      const supportedDrivers =
+        await this._resolveSupportedDrivers(requestedDrivers);
+      this._assertOpen('setDriver');
+      while (this._getDriverTransition()) {
+        await this._getDriverTransition()!.catch(() => undefined);
+        this._assertOpen('setDriver');
+      }
+      if (!isDefaultDriverSelection) {
+        this._assertLifecycleIdle('setDriver');
+      }
+      if (supportedDrivers.length === 0) {
+        const error = createDriverUnavailableError(requestedDrivers);
+        const rejection = Promise.resolve().then<never>(() => {
+          throw error;
+        });
+        if (isDefaultDriverSelection || !this._driverInitialized) {
+          this._driverSet = rejection;
         }
+        return rejection;
+      }
+
+      const previousInitialization = this._ready;
+      const previousDriverSet = this._driverSet;
+
+      const setDriverToConfig = () => {
+        this.#config.driver = this.driver() ?? undefined;
+      };
+
+      const extendSelfWithDriver = async (driver: Driver) => {
+        const session = this._createDriverSession(driver);
+        this._activeDriverSession = session;
         this._driverInitialized = false;
         this._capabilitiesSnapshot = null;
-        this._dbInfo = null;
-        throw error;
-      }
-    };
+        this._driver = driver._driver;
+        setDriverToConfig();
 
-    const initDriver = (supportedDrivers: string[]) => {
-      return async () => {
-        let currentDriverIndex = 0;
-        const failures: DriverInitializationFailure[] = [];
-
-        const driverPromiseLoop = async (): Promise<void> => {
-          while (currentDriverIndex < supportedDrivers.length) {
-            const driverName = supportedDrivers[currentDriverIndex];
-            currentDriverIndex++;
-
-            this._dbInfo = null;
-
+        try {
+          await session.initialize();
+          session.syncFacade();
+          this._capabilitiesSnapshot = session.resolveCapabilities();
+          this._driverInitialized = true;
+        } catch (error) {
+          if (session.close) {
+            const failedInitializationCleanup: DriverCleanup = {
+              driver: driver._driver,
+              close: session.close,
+            };
             try {
-              const driver = await this.getDriver(driverName);
-              await extendSelfWithDriver(driver);
-              return;
-            } catch (error) {
-              failures.push({ driver: driverName, error });
-              if (this._closed) {
-                throw this._closedError('ready');
-              }
-              if (
-                this.#config.bucket?.name &&
-                driverName === DefaultDrivers.INDEXEDDB._driver
-              ) {
-                throw error;
-              }
-              if (driverName === this.REACTNATIVEASYNCSTORAGE) {
-                throw error;
-              }
+              await failedInitializationCleanup.close();
+            } catch {
+              // Preserve the initialization failure that triggered cleanup.
+              this._pendingDriverCleanups.push(failedInitializationCleanup);
             }
           }
-
-          setDriverToConfig();
-          const error = createDriverUnavailableError(
-            supportedDrivers,
-            failures
-          );
+          if (this._activeDriverSession === session) {
+            this._activeDriverSession = null;
+          }
+          this._driverInitialized = false;
+          this._capabilitiesSnapshot = null;
+          this._dbInfo = null;
           throw error;
-        };
-
-        return driverPromiseLoop();
+        }
       };
-    };
 
-    let resumeOperations!: () => void;
-    const operationPause = new Promise<void>((resolve) => {
-      resumeOperations = resolve;
-    });
-    this._operationPause = operationPause;
+      const initDriver = (supportedDrivers: string[]) => {
+        return async () => {
+          let currentDriverIndex = 0;
+          const failures: DriverInitializationFailure[] = [];
 
-    const transitionRun = async () => {
-      if (previousDriverSet) {
-        await previousDriverSet.catch(() => undefined);
-      }
-      if (previousInitialization) {
-        await previousInitialization.catch(() => undefined);
-      }
+          const driverPromiseLoop = async (): Promise<void> => {
+            while (currentDriverIndex < supportedDrivers.length) {
+              const driverName = supportedDrivers[currentDriverIndex];
+              currentDriverIndex++;
 
-      const isInitialDefaultSelection =
-        isDefaultDriverSelection &&
-        !previousInitialization &&
-        !this._driverInitialized;
-      if (!isInitialDefaultSelection) {
-        await this._drainActiveOperations();
-      }
+              this._dbInfo = null;
 
-      const pendingDriverCleanupFailures =
-        await this._retryPendingDriverCleanups();
-      if (pendingDriverCleanupFailures.length > 0) {
-        throw this._createPendingDriverCleanupError(
-          pendingDriverCleanupFailures,
-          'setDriver'
-        );
-      }
+              try {
+                const driver = await this.getDriver(driverName);
+                await extendSelfWithDriver(driver);
+                return;
+              } catch (error) {
+                failures.push({ driver: driverName, error });
+                if (this._closed) {
+                  throw this._closedError('ready');
+                }
+                if (
+                  this.#config.bucket?.name &&
+                  driverName === DefaultDrivers.INDEXEDDB._driver
+                ) {
+                  throw error;
+                }
+                if (driverName === this.REACTNATIVEASYNCSTORAGE) {
+                  throw error;
+                }
+              }
+            }
 
-      try {
-        await this._releaseActiveDriver();
-      } catch (error) {
-        throw toLocalSpaceError(
-          error,
-          'OPERATION_FAILED',
-          'Failed to release the current LocalSpace driver.',
-          { driver: this.driver() ?? undefined, operation: 'setDriver' }
-        );
-      }
+            setDriverToConfig();
+            const error = createDriverUnavailableError(
+              supportedDrivers,
+              failures
+            );
+            throw error;
+          };
 
-      this._assertOpen('setDriver');
-      const driverName = supportedDrivers[0];
-      this._dbInfo = null;
-      this._ready = null;
+          return driverPromiseLoop();
+        };
+      };
 
-      const driver = await this.getDriver(driverName);
-      this._driver = driver._driver;
-      setDriverToConfig();
-      this._initDriver = initDriver(supportedDrivers);
-    };
-
-    let transition!: Promise<void>;
-    transition = transitionRun()
-      .catch((cause) => {
-        setDriverToConfig();
-        if (
-          cause instanceof LocalSpaceError &&
-          cause.details?.operation === 'setDriver'
-        ) {
-          throw cause;
-        }
-        const error = createDriverUnavailableError(supportedDrivers, [
-          {
-            driver: supportedDrivers[0] ?? 'unknown',
-            error: cause,
-          },
-        ]);
-        throw error;
-      })
-      .finally(() => {
-        this._driverSet = transition;
-        if (this._operationPause === operationPause) {
-          this._operationPause = null;
-        }
-        resumeOperations();
-        if (this._driverTransition === transition) {
-          this._driverTransition = null;
-        }
+      let resumeOperations!: () => void;
+      const operationPause = new Promise<void>((resolve) => {
+        resumeOperations = resolve;
       });
+      this._operationPause = operationPause;
 
-    this._driverTransition = transition;
-    return transition;
+      const transitionRun = async () => {
+        if (previousDriverSet) {
+          await previousDriverSet.catch(() => undefined);
+        }
+        if (previousInitialization) {
+          await previousInitialization.catch(() => undefined);
+        }
+
+        const isInitialDefaultSelection =
+          isDefaultDriverSelection &&
+          !previousInitialization &&
+          !this._driverInitialized;
+        if (!isInitialDefaultSelection) {
+          await this._drainActiveOperations();
+        }
+
+        const pendingDriverCleanupFailures =
+          await this._retryPendingDriverCleanups();
+        if (pendingDriverCleanupFailures.length > 0) {
+          throw this._createPendingDriverCleanupError(
+            pendingDriverCleanupFailures,
+            'setDriver'
+          );
+        }
+
+        try {
+          await this._releaseActiveDriver();
+        } catch (error) {
+          throw toLocalSpaceError(
+            error,
+            'OPERATION_FAILED',
+            'Failed to release the current LocalSpace driver.',
+            { driver: this.driver() ?? undefined, operation: 'setDriver' }
+          );
+        }
+
+        this._assertOpen('setDriver');
+        const driverName = supportedDrivers[0];
+        this._dbInfo = null;
+        this._ready = null;
+
+        const driver = await this.getDriver(driverName);
+        this._driver = driver._driver;
+        setDriverToConfig();
+        this._initDriver = initDriver(supportedDrivers);
+      };
+
+      let transition!: Promise<void>;
+      const pausedTasks = backgroundTasks;
+      transitionOwnsBackgroundTasks = true;
+      transition = transitionRun()
+        .catch((cause) => {
+          setDriverToConfig();
+          if (
+            cause instanceof LocalSpaceError &&
+            cause.details?.operation === 'setDriver'
+          ) {
+            throw cause;
+          }
+          const error = createDriverUnavailableError(supportedDrivers, [
+            {
+              driver: supportedDrivers[0] ?? 'unknown',
+              error: cause,
+            },
+          ]);
+          throw error;
+        })
+        .finally(() => {
+          this._driverSet = transition;
+          if (this._operationPause === operationPause) {
+            this._operationPause = null;
+          }
+          resumeOperations();
+          if (this._driverTransition === transition) {
+            this._driverTransition = null;
+          }
+          if (pausedTasks && !this._closed) {
+            pausedTasks.resume();
+          }
+        });
+
+      this._driverTransition = transition;
+      return transition;
+    } finally {
+      if (!transitionOwnsBackgroundTasks && backgroundTasks && !this._closed) {
+        backgroundTasks.resume();
+      }
+    }
   }
 
   supports(driverName: string): boolean {
@@ -824,6 +868,7 @@ export class LocalSpace implements LocalSpaceInstance {
   private _createDriverSession(definition: Readonly<Driver>): DriverSession {
     const sessionConfig = extend({}, this.#config, {
       driver: definition._driver,
+      ...(this.#config.bucket ? { bucket: { ...this.#config.bucket } } : {}),
     }) as LocalSpaceConfig;
     const receiverContext: LifecycleReceiverContext = new Map([
       ['_dbInfo', null],
@@ -915,10 +960,12 @@ export class LocalSpace implements LocalSpaceInstance {
           )
           .finally(syncFacade),
       resolveCapabilities: () =>
-        resolveDriverCapabilities(
-          definition,
-          receiver,
-          receiverContext.get('_config') as LocalSpaceConfig
+        lifecycleScope.invokeSync('driver-init', () =>
+          resolveDriverCapabilities(
+            definition,
+            receiver,
+            receiverContext.get('_config') as LocalSpaceConfig
+          )
         ),
       close:
         typeof definition._closeStorage === 'function'
@@ -1415,9 +1462,21 @@ export class LocalSpace implements LocalSpaceInstance {
       for (let index = 0; index < logicalResult.entries.length; index++) {
         const entry = logicalResult.entries[index];
         const item = logicalResult.items[index];
-        const hiddenByTransform =
-          isPluginValueHidden(batchContext, entry.key) ||
-          (item ? isPluginValueHidden(item.context, entry.key) : false);
+        const storageEntryKey =
+          storageResult.entries.length === logicalResult.entries.length
+            ? storageResult.entries[index]?.key
+            : undefined;
+        const candidateKeys = [
+          entry.key,
+          storageEntryKey,
+          item?.targetKey,
+          item?.requestedKey,
+        ].filter((key): key is string => typeof key === 'string');
+        const hiddenByTransform = candidateKeys.some(
+          (key) =>
+            isPluginValueHidden(batchContext, key) ||
+            (item ? isPluginValueHidden(item.context, key) : false)
+        );
         const visible =
           !hiddenByTransform &&
           (await this._pluginManager.isValueVisible(
@@ -1539,8 +1598,13 @@ export class LocalSpace implements LocalSpaceInstance {
     for (let index = 0; index < logicalResult.entries.length; index++) {
       const entry = logicalResult.entries[index];
       const item = logicalResult.items[index];
+      const storageEntryKey =
+        storageResult.entries.length === logicalResult.entries.length
+          ? storageResult.entries[index]?.key
+          : undefined;
       const candidateKeys = [
         entry.key,
+        storageEntryKey,
         item?.targetKey,
         item?.requestedKey,
       ].filter((key): key is string => typeof key === 'string');
@@ -1726,6 +1790,7 @@ export class LocalSpace implements LocalSpaceInstance {
         );
       }
 
+      const postCommitCallbacks: Array<() => Promise<void> | void> = [];
       const result = await original(mode, (scope: TransactionScope) => {
         let scopeActive = true;
         const assertScopeActive = (scopeOperation: string): void => {
@@ -1758,6 +1823,21 @@ export class LocalSpace implements LocalSpaceInstance {
           ) => unknown
         ) => scope.iterate(iterator)) as RawDriverMethod;
         const rawClear = (() => scope.clear()) as RawDriverMethod;
+
+        setTransactionScopeInternalControls(validatingScope, {
+          removeStoredValues: async (keys: string[]) => {
+            if (mode !== 'readwrite') {
+              return [];
+            }
+            for (const key of keys) {
+              await rawRemove(key);
+            }
+            return keys;
+          },
+          onCommit: (callback) => {
+            postCommitCallbacks.push(callback);
+          },
+        });
 
         const getOperation = hasPlugins
           ? this._createGetItemWrapper(rawGet, validatingScope)
@@ -1838,7 +1918,21 @@ export class LocalSpace implements LocalSpaceInstance {
 
         this._activeTransactionRunners += 1;
         return Promise.resolve()
-          .then(() => runner(validatingScope))
+          .then(async () => {
+            const runnerResult = await runner(validatingScope);
+            if (postCommitCallbacks.length > 0) {
+              await runDriverTransactionScopeOperation(
+                scope,
+                'remove',
+                async () => {
+                  for (const callback of postCommitCallbacks) {
+                    await callback();
+                  }
+                }
+              );
+            }
+            return runnerResult;
+          })
           .finally(() => {
             scopeActive = false;
             this._activeTransactionRunners -= 1;
@@ -1866,7 +1960,12 @@ export class LocalSpace implements LocalSpaceInstance {
     context: PluginContext,
     entries: ReadonlyArray<{ key: string; value: unknown }>
   ): void {
-    const readValues = new Map(entries.map(({ key, value }) => [key, value]));
+    const readValues = new Map<string, unknown>();
+    for (const { key, value } of entries) {
+      if (!readValues.has(key)) {
+        readValues.set(key, value);
+      }
+    }
     setPluginStoredValueRemover(context, async (keys) => {
       // While a transaction holds this instance, its runner may be awaiting
       // the read that triggered this removal; a removal transaction queued
@@ -1927,7 +2026,8 @@ export class LocalSpace implements LocalSpaceInstance {
   private _isDriverForcedByInstanceConfig(driverName: string): boolean {
     return (
       driverName === this.REACTNATIVEASYNCSTORAGE &&
-      !!this.#config.reactNativeAsyncStorage
+      !!this.#config.reactNativeAsyncStorage &&
+      this._driverRegistry.has(driverName)
     );
   }
 
@@ -1950,6 +2050,10 @@ export class LocalSpace implements LocalSpaceInstance {
       }
     }
     return supportedDrivers;
+  }
+
+  private _getDriverTransition(): Promise<void> | null {
+    return this._driverTransition;
   }
 
   private async _drainActiveOperations(): Promise<void> {
@@ -2008,13 +2112,18 @@ export class LocalSpace implements LocalSpaceInstance {
           typeof property === 'string' &&
           LifecycleReentrantMethods.has(property)
         ) {
+          const isDriverMethod =
+            definition !== undefined && property in definition;
           const contextualValue = receiverContext?.has(property)
             ? receiverContext.get(property)
-            : Reflect.get(target, property, target);
+            : isDriverMethod
+              ? Reflect.get(definition, property, receiver)
+              : Reflect.get(target, property, target);
           if (typeof contextualValue === 'function') {
-            const callbackReceiver = receiverContext?.has(property)
-              ? receiver
-              : target;
+            const callbackReceiver =
+              receiverContext?.has(property) || isDriverMethod
+                ? receiver
+                : target;
             return (...args: unknown[]) => {
               const invocation = getActiveInvocation();
               if (invocation) {
@@ -2032,12 +2141,8 @@ export class LocalSpace implements LocalSpaceInstance {
         if (definition && property in definition) {
           return Reflect.get(definition, property, receiver);
         }
-        const value = Reflect.get(
-          target,
-          property,
-          receiverContext ? target : receiver
-        );
-        if (receiverContext && typeof value === 'function') {
+        const value = Reflect.get(target, property, target);
+        if (typeof value === 'function') {
           const existing = forwardedMethods.get(property);
           if (existing) return existing;
           const forwarded = (...args: unknown[]) => value.apply(target, args);
@@ -2064,6 +2169,20 @@ export class LocalSpace implements LocalSpaceInstance {
         activeInvocations.push({ token, lifecycle });
         try {
           return await this._invokeLifecycleCallback(lifecycle, callback);
+        } finally {
+          const index = activeInvocations.findIndex(
+            (invocation) => invocation.token === token
+          );
+          if (index !== -1) {
+            activeInvocations.splice(index, 1);
+          }
+        }
+      },
+      invokeSync: <T>(lifecycle: LifecycleCallback, callback: () => T): T => {
+        const token = {};
+        activeInvocations.push({ token, lifecycle });
+        try {
+          return this._invokeLifecycleCallback(lifecycle, callback);
         } finally {
           const index = activeInvocations.findIndex(
             (invocation) => invocation.token === token

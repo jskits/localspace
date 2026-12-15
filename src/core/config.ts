@@ -288,10 +288,5 @@ export function createConfigSnapshot(
       : {}),
     ...(config.bucket ? { bucket: Object.freeze({ ...config.bucket }) } : {}),
   };
-  const snapshotRecord = snapshot as LocalSpaceConfig & Record<string, unknown>;
-  delete snapshotRecord.size;
-  delete snapshotRecord.strictValues;
-  delete snapshotRecord.strictTransactions;
-
   return Object.freeze(snapshot) as LocalSpaceConfigSnapshot;
 }

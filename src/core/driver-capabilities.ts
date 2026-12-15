@@ -16,6 +16,28 @@ const CAPABILITY_NAMES = [
 ] as const satisfies ReadonlyArray<keyof LocalSpaceCapabilities>;
 
 const capabilityNameSet = new Set<string>(CAPABILITY_NAMES);
+const nativeObjectSource = Function.prototype.toString.call(Object);
+
+const isPlainCapabilityObject = (value: object): boolean => {
+  const prototype = Object.getPrototypeOf(value);
+  if (prototype === null || prototype === Object.prototype) {
+    return true;
+  }
+  if (Object.getPrototypeOf(prototype) !== null) {
+    return false;
+  }
+  const constructorDescriptor = Object.getOwnPropertyDescriptor(
+    prototype,
+    'constructor'
+  );
+  return (
+    !!constructorDescriptor &&
+    'value' in constructorDescriptor &&
+    typeof constructorDescriptor.value === 'function' &&
+    Function.prototype.toString.call(constructorDescriptor.value) ===
+      nativeObjectSource
+  );
+};
 
 const complianceError = (driver: string, reason: string) =>
   createLocalSpaceError('DRIVER_COMPLIANCE', 'Custom driver not compliant', {
@@ -30,12 +52,7 @@ const validateDeclaration = (
   if (value === undefined) {
     return Object.freeze({});
   }
-  if (
-    !value ||
-    typeof value !== 'object' ||
-    (Object.getPrototypeOf(value) !== Object.prototype &&
-      Object.getPrototypeOf(value) !== null)
-  ) {
+  if (!value || typeof value !== 'object' || !isPlainCapabilityObject(value)) {
     throw complianceError(driver, '_capabilities must return a plain object');
   }
 

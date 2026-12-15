@@ -38,10 +38,28 @@ export type LocalSpaceErrorDetails = {
   [key: string]: unknown;
 };
 
+const LOCALSPACE_ERROR_BRAND = Symbol.for('localspace.LocalSpaceError.v3');
+
 export class LocalSpaceError extends Error {
   declare cause?: unknown;
   details?: LocalSpaceErrorDetails;
   code: LocalSpaceErrorCode;
+
+  static [Symbol.hasInstance](instance: unknown): boolean {
+    if (typeof instance !== 'object' || instance === null) {
+      return false;
+    }
+    if (Function.prototype[Symbol.hasInstance].call(this, instance)) {
+      return true;
+    }
+    if (this === LocalSpaceError) {
+      return (
+        (instance as Record<PropertyKey, unknown>)[LOCALSPACE_ERROR_BRAND] ===
+        true
+      );
+    }
+    return false;
+  }
 
   constructor(
     code: LocalSpaceErrorCode,
@@ -51,6 +69,12 @@ export class LocalSpaceError extends Error {
   ) {
     super(message);
     Object.setPrototypeOf(this, new.target.prototype);
+    Object.defineProperty(this, LOCALSPACE_ERROR_BRAND, {
+      value: true,
+      enumerable: false,
+      configurable: false,
+      writable: false,
+    });
     this.name = 'LocalSpaceError';
     this.code = code;
     this.details = details;
@@ -85,11 +109,22 @@ export const describeError = (
     }
   }
 
-  const normalizedError =
-    error instanceof Error ? error : new Error(String(error));
+  if (error instanceof Error) {
+    return {
+      name: error.name,
+      message: error.message,
+    };
+  }
+
+  let message: string;
+  try {
+    message = String(error);
+  } catch {
+    message = Object.prototype.toString.call(error);
+  }
   return {
-    name: normalizedError.name,
-    message: normalizedError.message,
+    name: 'Error',
+    message,
   };
 };
 
@@ -130,13 +165,3 @@ export const toLocalSpaceError = (
 
   return structuredError;
 };
-
-export const wrapPromiseWithLocalSpaceError = <T>(
-  promise: Promise<T>,
-  code: LocalSpaceErrorCode,
-  message: string,
-  details?: LocalSpaceErrorDetails
-): Promise<T> =>
-  promise.catch((error) => {
-    throw toLocalSpaceError(error, code, message, details);
-  });

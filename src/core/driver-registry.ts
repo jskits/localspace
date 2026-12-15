@@ -19,6 +19,26 @@ type DriverEntry = {
   definition: Readonly<Driver>;
   supported: boolean | undefined;
   supportPromise: Promise<boolean>;
+  failed?: boolean;
+  previous?: DriverEntry;
+};
+
+const nativeObjectSource = Function.prototype.toString.call(Object);
+
+const isRootObjectPrototype = (prototype: object): boolean => {
+  if (prototype === Object.prototype) return true;
+  if (Object.getPrototypeOf(prototype) !== null) return false;
+  const constructorDescriptor = Object.getOwnPropertyDescriptor(
+    prototype,
+    'constructor'
+  );
+  return (
+    !!constructorDescriptor &&
+    'value' in constructorDescriptor &&
+    typeof constructorDescriptor.value === 'function' &&
+    Function.prototype.toString.call(constructorDescriptor.value) ===
+      nativeObjectSource
+  );
 };
 
 const complianceError = (driver: unknown, reason: string) =>
@@ -27,7 +47,7 @@ const complianceError = (driver: unknown, reason: string) =>
     reason,
   });
 
-const cloneDriverDefinition = (driver: Driver): Readonly<Driver> => {
+export const cloneDriverDefinition = (driver: Driver): Readonly<Driver> => {
   if (!driver || typeof driver !== 'object') {
     throw complianceError(undefined, 'definition must be an object');
   }
@@ -35,7 +55,7 @@ const cloneDriverDefinition = (driver: Driver): Readonly<Driver> => {
   const prototypeChain: object[] = [];
   for (
     let current: object | null = driver;
-    current && current !== Object.prototype;
+    current && !(current !== driver && isRootObjectPrototype(current));
     current = Object.getPrototypeOf(current)
   ) {
     prototypeChain.unshift(current);
@@ -137,12 +157,18 @@ export class DriverRegistry {
       definition,
       supported: undefined,
       supportPromise: Promise.resolve(false),
+      previous: previousEntry,
     };
     this.entries.set(name, entry);
     const restorePreviousEntry = () => {
+      entry.failed = true;
       if (this.entries.get(name) !== entry) return;
-      if (previousEntry) {
-        this.entries.set(name, previousEntry);
+      let candidate = entry.previous;
+      while (candidate && candidate.failed) {
+        candidate = candidate.previous;
+      }
+      if (candidate) {
+        this.entries.set(name, candidate);
       } else {
         this.entries.delete(name);
       }
@@ -151,6 +177,7 @@ export class DriverRegistry {
     const support = definition._support;
     if (typeof support === 'boolean' || support === undefined) {
       entry.supported = support ?? true;
+      entry.previous = undefined;
       entry.supportPromise = Promise.resolve(entry.supported);
       return Promise.resolve();
     }
@@ -168,6 +195,7 @@ export class DriverRegistry {
       typeof (supportResult as Promise<boolean>).then !== 'function'
     ) {
       entry.supported = !!supportResult;
+      entry.previous = undefined;
       entry.supportPromise = Promise.resolve(entry.supported);
       return Promise.resolve();
     }
@@ -175,6 +203,7 @@ export class DriverRegistry {
     entry.supportPromise = Promise.resolve(supportResult)
       .then((result) => {
         entry.supported = !!result;
+        entry.previous = undefined;
         return entry.supported;
       })
       .catch((error) => {
@@ -182,10 +211,6 @@ export class DriverRegistry {
         throw error;
       });
     return entry.supportPromise.then(() => undefined);
-  }
-
-  hasOwn(name: string): boolean {
-    return this.entries.has(name);
   }
 
   has(name: string): boolean {
@@ -210,7 +235,37 @@ export class DriverRegistry {
   }
 }
 
-export const globalDriverRegistry = new DriverRegistry();
+const GLOBAL_DRIVER_REGISTRY_SYMBOL = Symbol.for(
+  'localspace.globalDriverRegistry.v3'
+);
+
+const getGlobalDriverRegistry = (): DriverRegistry => {
+  const scope = globalThis as Record<PropertyKey, unknown>;
+  const existing = scope[GLOBAL_DRIVER_REGISTRY_SYMBOL];
+  if (
+    existing &&
+    typeof existing === 'object' &&
+    typeof (existing as DriverRegistry).register === 'function' &&
+    typeof (existing as DriverRegistry).get === 'function' &&
+    typeof (existing as DriverRegistry).resolveSupport === 'function'
+  ) {
+    return existing as DriverRegistry;
+  }
+  const created = new DriverRegistry();
+  try {
+    Object.defineProperty(scope, GLOBAL_DRIVER_REGISTRY_SYMBOL, {
+      value: created,
+      enumerable: false,
+      configurable: false,
+      writable: false,
+    });
+  } catch {
+    // Fall back to module-local registry if globalThis is non-extensible.
+  }
+  return (scope[GLOBAL_DRIVER_REGISTRY_SYMBOL] as DriverRegistry) ?? created;
+};
+
+export const globalDriverRegistry = getGlobalDriverRegistry();
 
 export const registerDriver = async (
   driver: Driver,

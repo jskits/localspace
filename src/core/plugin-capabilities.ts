@@ -1,14 +1,18 @@
-import type { LocalSpacePlugin, PluginContext } from '../types.js';
+import type {
+  LocalSpacePlugin,
+  PluginContext,
+  TransactionScope,
+} from '../types.js';
 
 export type BuiltInStorageTransformKind = 'encryption' | 'compression' | 'ttl';
 
-const STORAGE_TRANSFORM_KIND = Symbol.for(
+const STORAGE_TRANSFORM_KIND = Symbol(
   'localspace.internal.storage-transform-kind'
 );
-const BACKGROUND_TASK_CONTROLLER = Symbol.for(
+const BACKGROUND_TASK_CONTROLLER = Symbol(
   'localspace.internal.background-task-controller'
 );
-export const TTL_BACKGROUND_CLEANUP_OPERATION = Symbol.for(
+export const TTL_BACKGROUND_CLEANUP_OPERATION = Symbol(
   'localspace.internal.ttl-background-cleanup'
 );
 const STORAGE_TRANSFORM_KINDS = new Set<BuiltInStorageTransformKind>([
@@ -37,6 +41,28 @@ type PluginBackgroundTaskController = (
  * the current operation, and resolves to the keys it removed.
  */
 export type PluginStoredValueRemover = (keys: string[]) => Promise<string[]>;
+
+export type TransactionScopeInternalControls = {
+  removeStoredValues: PluginStoredValueRemover;
+  onCommit: (callback: () => Promise<void> | void) => void;
+};
+
+const transactionScopeInternalControls = new WeakMap<
+  TransactionScope,
+  TransactionScopeInternalControls
+>();
+
+export const setTransactionScopeInternalControls = (
+  scope: TransactionScope,
+  controls: TransactionScopeInternalControls
+): void => {
+  transactionScopeInternalControls.set(scope, controls);
+};
+
+export const getTransactionScopeInternalControls = (
+  scope: TransactionScope
+): TransactionScopeInternalControls | null =>
+  transactionScopeInternalControls.get(scope) ?? null;
 
 type PluginContextInternalState = {
   operation?: PluginInternalOperation;

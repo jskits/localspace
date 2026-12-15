@@ -1,9 +1,39 @@
 import type { ReactNativeAsyncStorage } from '../types.js';
 
-const asyncStorageAdapterSources = new WeakMap<
+const ADAPTER_SOURCES_SYMBOL = Symbol.for(
+  'localspace.asyncStorageAdapterSources.v3'
+);
+
+const getAdapterSourcesMap = (): WeakMap<
   ReactNativeAsyncStorage,
   ReactNativeAsyncStorage
->();
+> => {
+  const scope = globalThis as Record<PropertyKey, unknown>;
+  const existing = scope[ADAPTER_SOURCES_SYMBOL];
+  if (existing instanceof WeakMap) {
+    return existing as WeakMap<
+      ReactNativeAsyncStorage,
+      ReactNativeAsyncStorage
+    >;
+  }
+  const created = new WeakMap<
+    ReactNativeAsyncStorage,
+    ReactNativeAsyncStorage
+  >();
+  try {
+    Object.defineProperty(scope, ADAPTER_SOURCES_SYMBOL, {
+      value: created,
+      enumerable: false,
+      configurable: false,
+      writable: false,
+    });
+  } catch {
+    // Fall back to module-local WeakMap if globalThis is non-extensible.
+  }
+  return (scope[ADAPTER_SOURCES_SYMBOL] as typeof created) ?? created;
+};
+
+const asyncStorageAdapterSources = getAdapterSourcesMap();
 
 /**
  * Records the caller-supplied adapter behind an instance's frozen snapshot.

@@ -95,6 +95,23 @@ type BeforeSetItemsOptions<T> = {
 
 const createPluginState = (): Record<string, unknown> => Object.create(null);
 const hasOwn = Object.prototype.hasOwnProperty;
+const nativeObjectSource = Function.prototype.toString.call(Object);
+
+const isRootObjectPrototype = (prototype: object): boolean => {
+  if (prototype === Object.prototype) return true;
+  if (Object.getPrototypeOf(prototype) !== null) return false;
+  const constructorDescriptor = Object.getOwnPropertyDescriptor(
+    prototype,
+    'constructor'
+  );
+  return (
+    !!constructorDescriptor &&
+    'value' in constructorDescriptor &&
+    typeof constructorDescriptor.value === 'function' &&
+    Function.prototype.toString.call(constructorDescriptor.value) ===
+      nativeObjectSource
+  );
+};
 
 const PLUGIN_HOOKS = [
   'onInit',
@@ -155,7 +172,7 @@ const snapshotPlugin = (input: LocalSpacePlugin): LocalSpacePlugin => {
   const prototypeChain: object[] = [];
   for (
     let current: object | null = input;
-    current && current !== Object.prototype;
+    current && !(current !== input && isRootObjectPrototype(current));
     current = Object.getPrototypeOf(current)
   ) {
     prototypeChain.unshift(current);
@@ -277,6 +294,12 @@ export class PluginManager {
   >();
 
   private readonly initializationPasses = new Set<Promise<void>>();
+
+  private initFailurePause: PluginBackgroundTaskPause | null = null;
+
+  private backgroundTaskPauseDepth = 0;
+
+  private activeBackgroundTaskPauses: PluginBackgroundTaskPause[] = [];
 
   private readonly destroyed = new WeakSet<LocalSpacePlugin>();
 
@@ -469,51 +492,65 @@ export class PluginManager {
   }
 
   private async initializePlugins(): Promise<void> {
-    for (const plugin of this.getActivePlugins()) {
-      if (this.initialized.has(plugin)) {
-        continue;
-      }
-
-      if (typeof plugin.onInit !== 'function') {
-        this.initialized.add(plugin);
-        continue;
-      }
-
-      const pendingInit = this.initPromises.get(plugin);
-      if (pendingInit) {
-        await pendingInit;
-        continue;
-      }
-
-      const lifecycle = this.lifecycleBridge.createInvocation('plugin-init');
-      const context = this.createContext(null, lifecycle.instance);
-      const pluginContext = this.contextForPlugin(plugin, context);
-      const initPromise = (async () => {
-        try {
-          await lifecycle.invoke(() => plugin.onInit!(pluginContext));
-          this.initialized.add(plugin);
-        } catch (error) {
-          await this.dispatchPluginError(
-            plugin,
-            error,
-            'init',
-            'lifecycle',
-            undefined,
-            context
-          );
-          const policy = this.host.config('pluginInitPolicy') ?? 'fail';
-          if (policy === 'disable-and-continue') {
-            this.disabled.add(plugin);
-            return;
-          }
-          throw error;
-        } finally {
-          this.initPromises.delete(plugin);
+    try {
+      for (const plugin of this.getActivePlugins()) {
+        if (this.initialized.has(plugin)) {
+          continue;
         }
-      })();
 
-      this.initPromises.set(plugin, initPromise);
-      await initPromise;
+        if (typeof plugin.onInit !== 'function') {
+          this.initialized.add(plugin);
+          continue;
+        }
+
+        const pendingInit = this.initPromises.get(plugin);
+        if (pendingInit) {
+          await pendingInit;
+          continue;
+        }
+
+        const lifecycle = this.lifecycleBridge.createInvocation('plugin-init');
+        const context = this.createContext(null, lifecycle.instance);
+        const pluginContext = this.contextForPlugin(plugin, context);
+        const initPromise = (async () => {
+          try {
+            await lifecycle.invoke(() => plugin.onInit!(pluginContext));
+            this.initialized.add(plugin);
+          } catch (error) {
+            await lifecycle.invoke(() =>
+              this.dispatchPluginError(
+                plugin,
+                error,
+                'init',
+                'lifecycle',
+                undefined,
+                context
+              )
+            );
+            const policy = this.host.config('pluginInitPolicy') ?? 'fail';
+            if (policy === 'disable-and-continue') {
+              this.disabled.add(plugin);
+              return;
+            }
+            throw error;
+          } finally {
+            this.initPromises.delete(plugin);
+          }
+        })();
+
+        this.initPromises.set(plugin, initPromise);
+        await initPromise;
+      }
+      if (this.initFailurePause) {
+        const pause = this.initFailurePause;
+        this.initFailurePause = null;
+        pause.resume();
+      }
+    } catch (error) {
+      if (!this.initFailurePause) {
+        this.initFailurePause = this.pauseBackgroundTasks();
+      }
+      throw error;
     }
   }
 
@@ -1324,29 +1361,34 @@ export class PluginManager {
   }
 
   pauseBackgroundTasks(): PluginBackgroundTaskPause {
-    const pauses: PluginBackgroundTaskPause[] = [];
-    try {
-      for (const { plugin } of this.pluginRegistry) {
-        if (!this.initialized.has(plugin) || this.destroyed.has(plugin)) {
-          continue;
+    if (this.backgroundTaskPauseDepth === 0) {
+      const pauses: PluginBackgroundTaskPause[] = [];
+      try {
+        for (const { plugin } of this.pluginRegistry) {
+          if (!this.initialized.has(plugin) || this.destroyed.has(plugin)) {
+            continue;
+          }
+          const controller = getPluginBackgroundTaskController(plugin);
+          if (controller) {
+            const context = this.createContext(null);
+            pauses.push(controller(this.contextForPlugin(plugin, context)));
+          }
         }
-        const controller = getPluginBackgroundTaskController(plugin);
-        if (controller) {
-          const context = this.createContext(null);
-          pauses.push(controller(this.contextForPlugin(plugin, context)));
+      } catch (error) {
+        for (const pause of pauses.slice().reverse()) {
+          pause.resume();
         }
+        throw error;
       }
-    } catch (error) {
-      for (const pause of pauses.slice().reverse()) {
-        pause.resume();
-      }
-      throw error;
+      this.activeBackgroundTaskPauses = pauses;
     }
 
+    this.backgroundTaskPauseDepth += 1;
+    const pausesSnapshot = this.activeBackgroundTaskPauses;
     let resumed = false;
     return {
-      pending: pauses.some((pause) => pause.pending),
-      settled: Promise.all(pauses.map((pause) => pause.settled)).then(
+      pending: pausesSnapshot.some((pause) => pause.pending),
+      settled: Promise.all(pausesSnapshot.map((pause) => pause.settled)).then(
         () => undefined
       ),
       resume: () => {
@@ -1354,14 +1396,25 @@ export class PluginManager {
           return;
         }
         resumed = true;
-        for (const pause of pauses.slice().reverse()) {
-          pause.resume();
+        this.backgroundTaskPauseDepth = Math.max(
+          0,
+          this.backgroundTaskPauseDepth - 1
+        );
+        if (this.backgroundTaskPauseDepth === 0) {
+          const toResume = this.activeBackgroundTaskPauses;
+          this.activeBackgroundTaskPauses = [];
+          for (const pause of toResume.slice().reverse()) {
+            pause.resume();
+          }
         }
       },
     };
   }
 
   private async destroyPlugins(initializedOnly: boolean): Promise<void> {
+    this.initFailurePause = null;
+    this.backgroundTaskPauseDepth = 0;
+    this.activeBackgroundTaskPauses = [];
     const plugins = this.pluginRegistry
       .map((entry) => entry.plugin)
       .slice()
@@ -1400,13 +1453,15 @@ export class PluginManager {
           await lifecycle.invoke(() => plugin.onDestroy!(pluginContext));
           this.destroyed.add(plugin);
         } catch (error) {
-          await this.dispatchPluginError(
-            plugin,
-            error,
-            'destroy',
-            'lifecycle',
-            undefined,
-            context
+          await lifecycle.invoke(() =>
+            this.dispatchPluginError(
+              plugin,
+              error,
+              'destroy',
+              'lifecycle',
+              undefined,
+              context
+            )
           );
           const policy = this.host.config('pluginErrorPolicy') ?? 'lenient';
           if (this.shouldPropagate(error, policy)) {

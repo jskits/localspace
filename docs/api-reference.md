@@ -1,6 +1,6 @@
 # API Reference
 
-This reference describes the LocalSpace 3.0 public contract. Import runtime
+This reference describes the LocalSpace 3.1 public contract. Import runtime
 APIs from `localspace`; import the explicit React Native helpers from
 `localspace/react-native`.
 
@@ -414,7 +414,7 @@ interface LocalSpaceOptions extends LocalSpaceConfig {
 
 The removed `size`, `strictValues`, `strictTransactions`,
 `prewarmTransactions`, `connectionIdleMs`, and `maxConcurrentTransactions`
-options reject with `INVALID_CONFIG` instead of being ignored. In 3.0 value
+options reject with `INVALID_CONFIG` instead of being ignored. In 3.x value
 validation and transaction-scope enforcement are always enabled.
 
 JavaScript callers receive `INVALID_CONFIG` for malformed driver/plugin lists,
@@ -693,5 +693,6 @@ ESR are not claimed without separate jobs.
 Node.js 22/24 cover package imports, JavaScript tests, and custom drivers, and
 the published TypeScript declarations compile without the `DOM` library. React
 Native certification uses the exact 0.83.x / 2.2.x fixture and registry RC
-tarball. Prefixed IndexedDB, WebSQL, and a built-in persistent Node driver are
-outside the contract.
+tarball. The same fixture can test a tarball from a clean checkout before
+publication. Only the registry run verifies npm provenance. Prefixed IndexedDB,
+WebSQL, and a built-in persistent Node driver are outside the contract.

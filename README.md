@@ -58,7 +58,7 @@ changing either default would silently orphan existing data.
 
 ## StorageValue contract
 
-Every 3.0 write is validated before storage or plugin side effects. A value may
+Every write is validated before storage or plugin side effects. A value may
 contain:
 
 - `null`, booleans, finite numbers, and strings;
@@ -318,6 +318,10 @@ const secureStore = localspace.createInstance({
 | Compression | bytes-to-bytes codec; stores an envelope only when the complete persisted representation is smaller |
 | Encryption  | AES-GCM writes through Web Crypto; malformed data and crypto failures fail closed                   |
 
+For new encrypted stores, `bindStorageKey: 'strict'` authenticates each
+ciphertext against its database, store, and key. To upgrade a store with
+unbound ciphertexts, [rewrite those values first](./docs/migration-guide.md#upgrade-from-30x-to-31).
+
 Legacy AES-CBC/AES-CTR data can be read only through
 `legacyEncryptionMigrationPlugin()`. That plugin rejects every write; migrate
 values into a separate AES-GCM instance.
@@ -377,8 +381,9 @@ pnpm test:rn:integration
 ```
 
 See [`integration/react-native-detox/README.md`](./integration/react-native-detox/README.md)
-for simulator/emulator commands and the manual gate that installs an exact,
-integrity-checked published RC tarball.
+for simulator commands. The iOS workflow can test the tarball built from a
+specific commit before publication. To certify an npm release candidate, run
+it with the exact published RC version so it also checks registry provenance.
 
 ## Lifecycle
 
@@ -427,7 +432,7 @@ Common codes include `DRIVER_UNAVAILABLE`, `DRIVER_NOT_INITIALIZED`,
 
 ## Supported platforms
 
-| Platform     | 3.0 support policy                                                                                         | Release evidence                                                           |
+| Platform     | 3.1 support policy                                                                                         | Release evidence                                                           |
 | ------------ | ---------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
 | Chromium     | exact engine build resolved by the frozen Playwright lockfile, using unprefixed IndexedDB                  | Chromium project plus logged Playwright and engine versions                |
 | Firefox      | exact engine build resolved by the frozen Playwright lockfile                                              | Firefox project plus logged Playwright and engine versions                 |
@@ -460,7 +465,7 @@ migrated before adopting LocalSpace.
 | -------------------------------------------- | -------------------------------------------------------------- |
 | [API Reference](./docs/api-reference.md)     | methods, types, capabilities, drivers, and configuration       |
 | [Plugin System](./docs/plugins.md)           | hook pipeline, built-in plugins, envelopes, and custom plugins |
-| [Migration Guide](./docs/migration-guide.md) | 2.1.x to 3.0 changes and data migration                        |
+| [Migration Guide](./docs/migration-guide.md) | Upgrading from 2.1.x or 3.0.x                                 |
 | [Real-World Examples](./docs/examples.md)    | application patterns                                           |
 | [Changelog](./CHANGELOG.md)                  | release history                                                |
 

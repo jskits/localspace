@@ -1,5 +1,23 @@
 # Migration Guide
 
+## Upgrade from 3.0.x to 3.1
+
+The package now declares Node.js 22 or later. TypeScript consumers can use
+the published declarations without the DOM library. If a write now reports
+a type error for a nested symbol key, remove that property before storing the
+value. Runtime validation already rejects symbol keys.
+
+Existing encrypted stores keep their current behavior by default. To require
+key binding on an existing store, first use `bindStorageKey: true`, read and
+rewrite each unbound value, then verify every key with a separate instance
+using `bindStorageKey: 'strict'`. Ensure all writers use binding before
+switching readers to strict mode. New stores can start in strict mode.
+
+Bound ciphertexts cannot be read by 3.0.0 or the 2.1.x rollback bridge.
+Keep an unmodified backup if you need to roll back to those versions. See
+[the encryption plugin guide](./plugins.md#encryption-plugin) for key
+management and plaintext migration.
+
 ## Upgrade from 2.1.x to 3.0
 
 LocalSpace 3.0 makes driver behavior, stored values, plugins, and transactions

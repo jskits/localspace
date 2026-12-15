@@ -252,8 +252,6 @@ export class LocalSpace implements LocalSpaceInstance {
   #config: LocalSpaceConfig;
   private _driverSet: Promise<void> | null = null;
   private _pendingDriverInitialization: Promise<void> | null = null;
-  private _isRunningDefaultDriverSelection = false;
-  private _manualDriverOverride = false;
   private _initDriver: (() => Promise<void>) | null = null;
   private _ready: Promise<void> | null = null;
   /**
@@ -275,7 +273,6 @@ export class LocalSpace implements LocalSpaceInstance {
   private _activeDriverSession: DriverSession | null = null;
   private _pendingDriverCleanups: DriverCleanup[] = [];
   private _driverTransition: Promise<void> | null = null;
-  private _operationPause: Promise<void> | null = null;
   private _operationsStarting = 0;
   private readonly _activeOperations = new Set<Promise<unknown>>();
   private _activeTransactionRunners = 0;
@@ -331,9 +328,11 @@ export class LocalSpace implements LocalSpaceInstance {
       ...driverInitializationPromises,
     ]).then(() => undefined);
 
-    this._pendingDriverInitialization = waitForDrivers.then(() =>
-      this._runDefaultDriverSelection()
-    );
+    this._pendingDriverInitialization = waitForDrivers.then(() => {
+      // A manual selection queued during registration already owns startup.
+      if (!this._driverTransition) return this._selectDriver(this.#config.driver!);
+      return undefined;
+    });
 
     this._pendingDriverInitialization.then(
       () => {
@@ -581,267 +580,197 @@ export class LocalSpace implements LocalSpaceInstance {
     this.#configurationLocked = true;
     this._assertNotLifecycleReentrant('ready');
     this._assertOpen('ready');
-    const driverInitialization =
-      this._driverTransition ??
-      this._driverSet ??
+    await (this._driverTransition ??
       this._pendingDriverInitialization ??
-      Promise.resolve();
-
-    const promise = driverInitialization.then(() => {
-      this._assertOpen('ready');
-      if (this._ready === null) {
-        this._ready = this._initDriver ? this._initDriver() : Promise.resolve();
-      }
-      return this._ready!;
-    });
-
-    return promise;
+      this._driverSet);
+    // A switch can be admitted while an earlier ready() waits for registration.
+    while (this._driverTransition) {
+      await this._driverTransition;
+    }
+    this._assertOpen('ready');
+    if (!this._initDriver) throw this._notInitializedError('ready');
+    this._ready ??= this._initDriver();
+    return this._ready;
   }
 
   async setDriver(drivers: string | string[]): Promise<void> {
     this._assertNotLifecycleReentrant('setDriver');
     this._assertOpen('setDriver');
-    const isDefaultDriverSelection = this._isRunningDefaultDriverSelection;
-    let backgroundTasks: PluginBackgroundTaskPause | null = null;
-    if (!isDefaultDriverSelection) {
-      this._manualDriverOverride = true;
-      backgroundTasks = this._pluginManager.pauseBackgroundTasks();
-      try {
-        if (backgroundTasks.pending) {
-          await backgroundTasks.settled;
-          this._assertOpen('setDriver');
-        }
-        this._assertLifecycleIdle('setDriver');
-      } catch (error) {
-        if (!this._closed) {
-          backgroundTasks.resume();
-        }
-        throw error;
-      }
-    }
-
-    let transitionOwnsBackgroundTasks = false;
+    const backgroundTasks = this._pluginManager.pauseBackgroundTasks();
     try {
-      // Wait for driver initialization to complete before checking support.
-      // Skip waiting if this is being called from _runDefaultDriverSelection to avoid deadlock.
-      if (this._pendingDriverInitialization && !isDefaultDriverSelection) {
-        await this._pendingDriverInitialization.catch(() => undefined);
+      if (backgroundTasks.pending) {
+        await backgroundTasks.settled;
         this._assertOpen('setDriver');
       }
+      this._assertLifecycleIdle('setDriver');
 
-      while (this._getDriverTransition()) {
-        await this._getDriverTransition()!.catch(() => undefined);
-        this._assertOpen('setDriver');
-      }
-
-      if (!isArray(drivers)) {
-        drivers = [drivers];
-      }
-
-      const requestedDrivers = drivers as string[];
-      const supportedDrivers =
-        await this._resolveSupportedDrivers(requestedDrivers);
-      this._assertOpen('setDriver');
-      while (this._getDriverTransition()) {
-        await this._getDriverTransition()!.catch(() => undefined);
-        this._assertOpen('setDriver');
-      }
-      if (!isDefaultDriverSelection) {
-        this._assertLifecycleIdle('setDriver');
-      }
-      if (supportedDrivers.length === 0) {
-        const error = createDriverUnavailableError(requestedDrivers);
-        const rejection = Promise.resolve().then<never>(() => {
-          throw error;
-        });
-        if (isDefaultDriverSelection || !this._driverInitialized) {
-          this._driverSet = rejection;
-        }
-        return rejection;
-      }
-
-      const previousInitialization = this._ready;
-      const previousDriverSet = this._driverSet;
-
-      const setDriverToConfig = () => {
-        this.#config.driver = this.driver() ?? undefined;
-      };
-
-      const extendSelfWithDriver = async (driver: Driver) => {
-        const session = this._createDriverSession(driver);
-        this._activeDriverSession = session;
-        this._driverInitialized = false;
-        this._capabilitiesSnapshot = null;
-        this._driver = driver._driver;
-        setDriverToConfig();
-
-        try {
-          await session.initialize();
-          session.syncFacade();
-          this._capabilitiesSnapshot = session.resolveCapabilities();
-          this._driverInitialized = true;
-        } catch (error) {
-          if (session.close) {
-            const failedInitializationCleanup: DriverCleanup = {
-              driver: driver._driver,
-              close: session.close,
-            };
-            try {
-              await failedInitializationCleanup.close();
-            } catch {
-              // Preserve the initialization failure that triggered cleanup.
-              this._pendingDriverCleanups.push(failedInitializationCleanup);
-            }
-          }
-          if (this._activeDriverSession === session) {
-            this._activeDriverSession = null;
-          }
-          this._driverInitialized = false;
-          this._capabilitiesSnapshot = null;
-          this._dbInfo = null;
-          throw error;
-        }
-      };
-
-      const initDriver = (supportedDrivers: string[]) => {
-        return async () => {
-          let currentDriverIndex = 0;
-          const failures: DriverInitializationFailure[] = [];
-
-          const driverPromiseLoop = async (): Promise<void> => {
-            while (currentDriverIndex < supportedDrivers.length) {
-              const driverName = supportedDrivers[currentDriverIndex];
-              currentDriverIndex++;
-
-              this._dbInfo = null;
-
-              try {
-                const driver = await this.getDriver(driverName);
-                await extendSelfWithDriver(driver);
-                return;
-              } catch (error) {
-                failures.push({ driver: driverName, error });
-                if (this._closed) {
-                  throw this._closedError('ready');
-                }
-                if (
-                  this.#config.bucket?.name &&
-                  driverName === DefaultDrivers.INDEXEDDB._driver
-                ) {
-                  throw error;
-                }
-                if (driverName === this.REACTNATIVEASYNCSTORAGE) {
-                  throw error;
-                }
-              }
-            }
-
-            setDriverToConfig();
-            const error = createDriverUnavailableError(
-              supportedDrivers,
-              failures
-            );
-            throw error;
-          };
-
-          return driverPromiseLoop();
-        };
-      };
-
-      let resumeOperations!: () => void;
-      const operationPause = new Promise<void>((resolve) => {
-        resumeOperations = resolve;
-      });
-      this._operationPause = operationPause;
-
-      const transitionRun = async () => {
-        if (previousDriverSet) {
-          await previousDriverSet.catch(() => undefined);
-        }
-        if (previousInitialization) {
-          await previousInitialization.catch(() => undefined);
-        }
-
-        const isInitialDefaultSelection =
-          isDefaultDriverSelection &&
-          !previousInitialization &&
-          !this._driverInitialized;
-        if (!isInitialDefaultSelection) {
-          await this._drainActiveOperations();
-        }
-
-        const pendingDriverCleanupFailures =
-          await this._retryPendingDriverCleanups();
-        if (pendingDriverCleanupFailures.length > 0) {
-          throw this._createPendingDriverCleanupError(
-            pendingDriverCleanupFailures,
-            'setDriver'
-          );
-        }
-
-        try {
-          await this._releaseActiveDriver();
-        } catch (error) {
-          throw toLocalSpaceError(
-            error,
-            'OPERATION_FAILED',
-            'Failed to release the current LocalSpace driver.',
-            { driver: this.driver() ?? undefined, operation: 'setDriver' }
-          );
-        }
-
-        this._assertOpen('setDriver');
-        const driverName = supportedDrivers[0];
-        this._dbInfo = null;
-        this._ready = null;
-
-        const driver = await this.getDriver(driverName);
-        this._driver = driver._driver;
-        setDriverToConfig();
-        this._initDriver = initDriver(supportedDrivers);
-      };
-
-      let transition!: Promise<void>;
-      const pausedTasks = backgroundTasks;
-      transitionOwnsBackgroundTasks = true;
-      transition = transitionRun()
-        .catch((cause) => {
-          setDriverToConfig();
-          if (
-            cause instanceof LocalSpaceError &&
-            cause.details?.operation === 'setDriver'
-          ) {
-            throw cause;
-          }
-          const error = createDriverUnavailableError(supportedDrivers, [
-            {
-              driver: supportedDrivers[0] ?? 'unknown',
-              error: cause,
-            },
-          ]);
-          throw error;
-        })
+      // Publish the entire selection, including support probes, synchronously.
+      // Later operations wait outside the active operation set until it settles.
+      const previous = this._driverTransition ?? this._pendingDriverInitialization;
+      const requested = isArray(drivers) ? drivers.slice() : drivers;
+      const transition = (previous ?? Promise.resolve())
+        .catch(() => undefined)
+        .then(() => this._selectDriver(requested))
         .finally(() => {
-          this._driverSet = transition;
-          if (this._operationPause === operationPause) {
-            this._operationPause = null;
-          }
-          resumeOperations();
           if (this._driverTransition === transition) {
             this._driverTransition = null;
           }
-          if (pausedTasks && !this._closed) {
-            pausedTasks.resume();
-          }
         });
-
       this._driverTransition = transition;
-      return transition;
+      await transition;
     } finally {
-      if (!transitionOwnsBackgroundTasks && backgroundTasks && !this._closed) {
-        backgroundTasks.resume();
-      }
+      if (!this._closed) backgroundTasks.resume();
     }
+  }
+
+  private async _selectDriver(drivers: string | string[]): Promise<void> {
+    this._assertOpen('setDriver');
+    const requestedDrivers = isArray(drivers) ? drivers : [drivers];
+    const supportedDrivers = await this._resolveSupportedDrivers(requestedDrivers);
+    this._assertOpen('setDriver');
+    if (supportedDrivers.length === 0) {
+      const error = createDriverUnavailableError(requestedDrivers);
+      if (!this._initDriver) {
+        this._driverSet = Promise.reject(error);
+        return this._driverSet;
+      }
+      throw error;
+    }
+
+    const setDriverToConfig = () => {
+      this.#config.driver = this.driver() ?? undefined;
+    };
+
+    const extendSelfWithDriver = async (driver: Driver) => {
+      const session = this._createDriverSession(driver);
+      this._activeDriverSession = session;
+      this._driverInitialized = false;
+      this._capabilitiesSnapshot = null;
+      this._driver = driver._driver;
+      setDriverToConfig();
+
+      try {
+        await session.initialize();
+        session.syncFacade();
+        this._capabilitiesSnapshot = session.resolveCapabilities();
+        this._driverInitialized = true;
+      } catch (error) {
+        if (session.close) {
+          const failedInitializationCleanup: DriverCleanup = {
+            driver: driver._driver,
+            close: session.close,
+          };
+          try {
+            await failedInitializationCleanup.close();
+          } catch {
+            // Preserve the initialization failure that triggered cleanup.
+            this._pendingDriverCleanups.push(failedInitializationCleanup);
+          }
+        }
+        if (this._activeDriverSession === session) {
+          this._activeDriverSession = null;
+        }
+        this._driverInitialized = false;
+        this._capabilitiesSnapshot = null;
+        this._dbInfo = null;
+        throw error;
+      }
+    };
+
+    const initDriver = (supportedDrivers: string[]) => {
+      return async () => {
+        let currentDriverIndex = 0;
+        const failures: DriverInitializationFailure[] = [];
+
+        const driverPromiseLoop = async (): Promise<void> => {
+          while (currentDriverIndex < supportedDrivers.length) {
+            const driverName = supportedDrivers[currentDriverIndex];
+            currentDriverIndex++;
+
+            this._dbInfo = null;
+
+            try {
+              const driver = await this.getDriver(driverName);
+              await extendSelfWithDriver(driver);
+              return;
+            } catch (error) {
+              failures.push({ driver: driverName, error });
+              if (this._closed) {
+                throw this._closedError('ready');
+              }
+              if (
+                this.#config.bucket?.name &&
+                driverName === DefaultDrivers.INDEXEDDB._driver
+              ) {
+                throw error;
+              }
+              if (driverName === this.REACTNATIVEASYNCSTORAGE) {
+                throw error;
+              }
+            }
+          }
+
+          setDriverToConfig();
+          const error = createDriverUnavailableError(
+            supportedDrivers,
+            failures
+          );
+          throw error;
+        };
+
+        return driverPromiseLoop();
+      };
+    };
+
+    const transitionRun = async () => {
+      if (this._ready) {
+        await this._ready.catch(() => undefined);
+      }
+
+      const pendingDriverCleanupFailures =
+        await this._retryPendingDriverCleanups();
+      if (pendingDriverCleanupFailures.length > 0) {
+        throw this._createPendingDriverCleanupError(
+          pendingDriverCleanupFailures,
+          'setDriver'
+        );
+      }
+
+      try {
+        await this._releaseActiveDriver();
+      } catch (error) {
+        throw toLocalSpaceError(
+          error,
+          'OPERATION_FAILED',
+          'Failed to release the current LocalSpace driver.',
+          { driver: this.driver() ?? undefined, operation: 'setDriver' }
+        );
+      }
+
+      this._assertOpen('setDriver');
+      const driverName = supportedDrivers[0];
+      this._dbInfo = null;
+      this._ready = null;
+
+      const driver = await this.getDriver(driverName);
+      this._driver = driver._driver;
+      setDriverToConfig();
+      this._initDriver = initDriver(supportedDrivers);
+    };
+
+    this._driverSet = transitionRun().catch((cause) => {
+      setDriverToConfig();
+      if (
+        cause instanceof LocalSpaceError &&
+        cause.details?.operation === 'setDriver'
+      ) {
+        throw cause;
+      }
+      throw createDriverUnavailableError(supportedDrivers, [
+        { driver: supportedDrivers[0] ?? 'unknown', error: cause },
+      ]);
+    });
+    return this._driverSet;
   }
 
   supports(driverName: string): boolean {
@@ -1158,11 +1087,10 @@ export class LocalSpace implements LocalSpaceInstance {
       return Promise.reject(error);
     }
 
-    const operationPause = this._operationPause;
-    if (operationPause) {
-      return operationPause.then(() =>
-        this._runTrackedOperation(operation, args, executor)
-      );
+    if (this._driverTransition) {
+      return this._driverTransition
+        .catch(() => undefined)
+        .then(() => this._runTrackedOperation(operation, args, executor));
     }
 
     let operationPromise: Promise<unknown>;
@@ -2038,10 +1966,6 @@ export class LocalSpace implements LocalSpaceInstance {
     return supportedDrivers;
   }
 
-  private _getDriverTransition(): Promise<void> | null {
-    return this._driverTransition;
-  }
-
   private async _drainActiveOperations(): Promise<void> {
     while (this._activeOperations.size > 0) {
       await Promise.allSettled([...this._activeOperations]);
@@ -2213,19 +2137,6 @@ export class LocalSpace implements LocalSpaceInstance {
       `Cannot call ${operation} from a LocalSpace lifecycle callback.`,
       { operation, reason: 'lifecycle-reentrancy', lifecycle }
     );
-  }
-
-  private _runDefaultDriverSelection(): Promise<void> {
-    if (this._manualDriverOverride) {
-      return this._driverSet ?? Promise.resolve();
-    }
-
-    this._isRunningDefaultDriverSelection = true;
-    try {
-      return this.setDriver(this.#config.driver!);
-    } finally {
-      this._isRunningDefaultDriverSelection = false;
-    }
   }
 
   private _notInitializedError(operation: string): LocalSpaceError {

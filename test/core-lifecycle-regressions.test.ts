@@ -136,6 +136,48 @@ describe('core lifecycle, proxy, and registry regressions', () => {
     }
   });
 
+  it('publishes the first manual selection before admitting ready and writes', async () => {
+    const driver = createMemoryLikeDriver(uniqueName('first-manual'), {
+      _support: async () => true,
+      _initStorage: vi.fn(async () => undefined),
+    });
+    const instance = new LocalSpace({
+      driver: localspace.MEMORY,
+      drivers: [driver],
+    });
+    const selecting = instance.setDriver(driver._driver);
+    const ready = instance.ready().then(() => instance.capabilities());
+    const write = instance.setItem('first', 42);
+    await Promise.all([selecting, ready, write]);
+    expect(instance.driver()).toBe(driver._driver);
+    expect(driver._initStorage).toHaveBeenCalledOnce();
+    await expect(instance.getItem('first')).resolves.toBe(42);
+    await instance.close();
+  });
+
+  it('keeps the initial selection when a switch is refused during a read', async () => {
+    const instance = new LocalSpace({ driver: localspace.MEMORY });
+    const read = instance.getItem('missing');
+    await expect(instance.setDriver(instance.INDEXEDDB)).rejects.toMatchObject({
+      details: { reason: 'active-operations' },
+    });
+    await expect(read).resolves.toBeNull();
+    expect(instance.driver()).toBe(instance.MEMORY);
+    await expect(instance.setItem('later', 1)).resolves.toBe(1);
+    await instance.close();
+  });
+
+  it('keeps an explicitly selected driver before its first initialization', async () => {
+    const instance = new LocalSpace();
+    await instance.setDriver(instance.MEMORY);
+    await expect(instance.setDriver('not-installed')).rejects.toMatchObject({
+      code: 'DRIVER_UNAVAILABLE',
+    });
+    await instance.ready();
+    expect(instance.driver()).toBe(instance.MEMORY);
+    await instance.close();
+  });
+
   it('serializes 3+ concurrent setDriver() transitions without overlapping _closeStorage()', async () => {
     let activeCloses = 0;
     let maxConcurrentCloses = 0;

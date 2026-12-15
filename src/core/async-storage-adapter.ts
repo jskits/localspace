@@ -27,10 +27,12 @@ const getAdapterSourcesMap = (): WeakMap<
       configurable: false,
       writable: false,
     });
+    return created;
   } catch {
-    // Fall back to module-local WeakMap if globalThis is non-extensible.
+    // Fall back to module-local WeakMap if globalThis is non-extensible or
+    // the symbol slot is occupied by a non-matching non-configurable value.
+    return created;
   }
-  return (scope[ADAPTER_SOURCES_SYMBOL] as typeof created) ?? created;
 };
 
 const asyncStorageAdapterSources = getAdapterSourcesMap();

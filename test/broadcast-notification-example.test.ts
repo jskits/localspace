@@ -198,6 +198,23 @@ describe('broadcast notification plugin example', () => {
     await store.close();
   });
 
+  it('discards an aborted notification buffer on the next ordinary write', async () => {
+    vi.stubGlobal('BroadcastChannel', BroadcastChannelMock);
+    const plugin = broadcastNotificationPlugin();
+    const context = createContext();
+    await plugin.onInit?.(context);
+    await plugin.beforeRunTransaction?.('readwrite', context);
+    await plugin.afterSet?.('aborted', 1, {
+      ...context,
+      transactionScope: {} as NonNullable<PluginContext['transactionScope']>,
+    });
+    const channel = BroadcastChannelMock.instances[0];
+    expect(channel.messages).toEqual([]);
+    await plugin.afterSet?.('ordinary', 2, context);
+    expect(channel.messages).toEqual([expect.objectContaining({ key: 'ordinary' })]);
+    expect(JSON.stringify(context.metadata)).not.toContain('aborted');
+  });
+
   it('broadcasts clear and drop notifications once per operation', async () => {
     vi.stubGlobal('BroadcastChannel', BroadcastChannelMock);
     const name = `broadcast-destructive-${Math.random().toString(36).slice(2)}`;

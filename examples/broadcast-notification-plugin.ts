@@ -222,6 +222,12 @@ export const broadcastNotificationPlugin = (
       });
       return;
     }
+    if (!context.transactionScope && metadata.inTransaction) {
+      // Clear any leftover buffered state if a previous transaction aborted
+      // before afterRunTransaction ran.
+      metadata.inTransaction = false;
+      metadata.pendingTransactionNotifications = [];
+    }
     post(context, key, operation);
   };
 

@@ -7,7 +7,7 @@
     "unpackedBytes": 2036351
   },
   "budgets": {
-    "entryCount": 63,
+    "entryCount": 61,
     "packedBytes": 560000,
     "unpackedBytes": 2500000,
     "mainBundleBytes": 140000,
@@ -74,8 +74,6 @@
     "dist/react-native.esm.js.map",
     "dist/types.d.cts",
     "dist/types.d.ts",
-    "dist/utils/helpers.d.cts",
-    "dist/utils/helpers.d.ts",
     "dist/utils/serializer.d.cts",
     "dist/utils/serializer.d.ts",
     "package.json"

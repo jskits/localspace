@@ -374,7 +374,7 @@ instance. JavaScript calls that attempt the old setter throw `INVALID_ARGUMENT`.
 ```ts
 interface LocalSpaceConfig {
   description?: string;
-  durability?: IDBTransactionOptions['durability'];
+  durability?: 'default' | 'relaxed' | 'strict';
   bucket?: {
     name: string;
     durability?: 'relaxed' | 'strict';
@@ -690,9 +690,8 @@ real Safari build is recorded and smoke-tested before GA; Playwright WebKit is
 not presented as Safari evidence. Edge, multiple browser majors, and Firefox
 ESR are not claimed without separate jobs.
 
-Node.js 22/24 cover package imports, JavaScript tests, and custom drivers, but
-the public declarations intentionally expose browser storage and Web Crypto
-types. TypeScript-only Node consumers therefore include the `DOM` library (or
-use `skipLibCheck`). React Native certification uses the exact 0.83.x / 2.2.x
-fixture and registry RC tarball. Prefixed IndexedDB, WebSQL, and a built-in
-persistent Node driver are outside the contract.
+Node.js 22/24 cover package imports, JavaScript tests, and custom drivers, and
+the published TypeScript declarations compile without the `DOM` library. React
+Native certification uses the exact 0.83.x / 2.2.x fixture and registry RC
+tarball. Prefixed IndexedDB, WebSQL, and a built-in persistent Node driver are
+outside the contract.

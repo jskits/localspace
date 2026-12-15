@@ -242,7 +242,10 @@ const runTypeProbes = (consumerRoot) => {
       cwd: consumerRoot,
     }
   );
-  // Verify published declarations also compile without the DOM lib (Node / React Native).
+  // Verify every shipped declaration compiles without the DOM lib (Node / React Native).
+  const shippedDeclarations = contract.files
+    .filter((file) => file.endsWith('.d.ts') || file.endsWith('.d.cts'))
+    .map((file) => `../node_modules/localspace/${file}`);
   writeFileSync(
     path.join(typeRoot, 'tsconfig.nodom.json'),
     `${JSON.stringify(
@@ -258,7 +261,7 @@ const runTypeProbes = (consumerRoot) => {
           skipLibCheck: false,
           esModuleInterop: true,
         },
-        include: ['consumer.mts', 'consumer.cts'],
+        files: ['consumer.mts', 'consumer.cts', ...shippedDeclarations],
       },
       null,
       2

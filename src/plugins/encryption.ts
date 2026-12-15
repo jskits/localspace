@@ -6,7 +6,7 @@ import type {
 } from '../types.js';
 import { normalizeBatchEntries } from '../utils/helpers.js';
 import { createLocalSpaceError, toLocalSpaceError } from '../errors.js';
-import serializer from '../utils/serializer.js';
+import serializer, { isCanonicalBase64 as isValidCanonicalBase64 } from '../utils/serializer.js';
 import {
   createPluginEnvelope,
   hasExactPayloadFields,
@@ -15,16 +15,36 @@ import {
   readPluginEnvelope,
   type PluginEnvelopeV1,
 } from '../core/plugin-envelope.js';
-import { markBuiltInStorageTransformPlugin } from '../core/plugin-capabilities.js';
+import {
+  hasPluginInternalOperation,
+  markBuiltInStorageTransformPlugin,
+  TTL_BACKGROUND_CLEANUP_OPERATION,
+} from '../core/plugin-capabilities.js';
 import {
   copyBufferSourceBytes,
   copyUint8ArrayBytes,
 } from '../utils/binary-brand.js';
 
+type BinarySource = ArrayBuffer | ArrayBufferView;
+
+type CryptoKeyLike = {
+  readonly type: string;
+  readonly extractable?: boolean;
+  readonly algorithm: { readonly name?: string };
+  readonly usages: readonly string[];
+};
+
+type SubtleCryptoLike = {
+  importKey(...args: any[]): Promise<any>;
+  deriveKey(...args: any[]): Promise<any>;
+  encrypt(...args: any[]): Promise<ArrayBuffer>;
+  decrypt(...args: any[]): Promise<ArrayBuffer>;
+};
+
 type EncryptionKeySource =
   | {
       /** Pre-shared CryptoKey (usage checked per operation) or raw key material */
-      key: CryptoKey | ArrayBuffer | string;
+      key: CryptoKeyLike | ArrayBuffer | string;
       keyDerivation?: never;
     }
   | {
@@ -40,7 +60,7 @@ type EncryptionKeySource =
     };
 
 interface EncryptionKeyOptions {
-  key?: CryptoKey | ArrayBuffer | string;
+  key?: CryptoKeyLike | ArrayBuffer | string;
   keyDerivation?: {
     passphrase: string | ArrayBuffer;
     salt: string | ArrayBuffer;
@@ -49,16 +69,18 @@ interface EncryptionKeyOptions {
     length?: number;
   };
   /** Provide a custom SubtleCrypto implementation (e.g., from node:crypto) */
-  subtle?: SubtleCrypto;
+  subtle?: SubtleCryptoLike;
 }
 
-export type EncryptionAlgorithm = Omit<AesGcmParams, 'name' | 'iv'> & {
+export type EncryptionAlgorithm = {
   name: 'AES-GCM';
+  additionalData?: BinarySource;
+  tagLength?: number;
 };
 
 export type EncryptionPluginOptions = EncryptionKeySource & {
   /** Provide a custom SubtleCrypto implementation (e.g., from node:crypto) */
-  subtle?: SubtleCrypto;
+  subtle?: SubtleCryptoLike;
   /** AES-GCM parameters. The writer always supplies a fresh IV. */
   algorithm?: EncryptionAlgorithm;
   /** IV length in bytes (default 12) */
@@ -77,11 +99,13 @@ export type EncryptionPluginOptions = EncryptionKeySource & {
   /**
    * Authenticate each ciphertext against its database name, store name, and
    * key (as AES-GCM additional data), so a payload copied to another key or
-   * store fails to decrypt. Values written this way cannot be read by
-   * LocalSpace 3.0.0 or the 2.1.x bridge. Existing unbound values stay
-   * readable until rewritten.
+   * store fails to decrypt.
+   * - `true`: writes bound ciphertexts while keeping existing unbound values
+   *   readable until rewritten (for rolling migration from 3.0.0 / 2.1.x).
+   * - `'strict'`: writes bound ciphertexts and rejects unbound ciphertexts
+   *   without fallback.
    */
-  bindStorageKey?: boolean;
+  bindStorageKey?: boolean | 'strict';
 };
 
 export type LegacyEncryptionMigrationAlgorithm =
@@ -89,14 +113,14 @@ export type LegacyEncryptionMigrationAlgorithm =
   | {
       name: 'AES-CTR';
       /** The exact counter used by the legacy writer. */
-      counter: BufferSource;
+      counter: BinarySource;
       /** The exact counter length used by the legacy writer. */
       length: number;
     };
 
 export type LegacyEncryptionMigrationOptions = EncryptionKeySource & {
   /** Provide a custom SubtleCrypto implementation (e.g., from node:crypto) */
-  subtle?: SubtleCrypto;
+  subtle?: SubtleCryptoLike;
   /** Legacy read algorithm. This API never encrypts new values. */
   algorithm: LegacyEncryptionMigrationAlgorithm;
   /** Return stored values that are not encrypted payloads unchanged. */
@@ -116,24 +140,31 @@ const AES_CBC = 'AES-CBC';
 const AES_CTR = 'AES-CTR';
 const SUPPORTED_AES_ALGORITHMS = new Set([AES_GCM, AES_CBC, AES_CTR]);
 const AES_KEY_LENGTHS = new Set([16, 24, 32]);
-const BASE64_PATTERN =
-  /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 
 const isCanonicalBase64 = (value: unknown): value is string =>
   typeof value === 'string' &&
   value.length > 0 &&
-  value.length % 4 === 0 &&
-  BASE64_PATTERN.test(value) &&
-  serializer.bufferToString(serializer.stringToBuffer(value)) === value;
+  isValidCanonicalBase64(value);
+
+const copyArrayBuffer = (buffer: ArrayBuffer): ArrayBuffer => {
+  const bytes = copyBufferSourceBytes(buffer);
+  if (!bytes) {
+    throw createLocalSpaceError(
+      'INVALID_CONFIG',
+      'Encryption binary key material must be an attached ArrayBuffer.'
+    );
+  }
+  return bytes.buffer as ArrayBuffer;
+};
 
 const toArrayBuffer = (value: string | ArrayBuffer): ArrayBuffer => {
   if (typeof value !== 'string') {
     return value;
   }
-  return new TextEncoder().encode(value).buffer;
+  return new TextEncoder().encode(value).buffer as ArrayBuffer;
 };
 
-const isCryptoKey = (value: unknown): value is CryptoKey => {
+const isCryptoKey = (value: unknown): value is CryptoKeyLike => {
   if (!value || typeof value !== 'object') {
     return false;
   }
@@ -142,7 +173,7 @@ const isCryptoKey = (value: unknown): value is CryptoKey => {
     return true;
   }
 
-  const candidate = value as Partial<CryptoKey>;
+  const candidate = value as Partial<CryptoKeyLike>;
   return (
     typeof candidate.type === 'string' &&
     !!candidate.algorithm &&
@@ -162,10 +193,10 @@ const validateRawKey = (value: string | ArrayBuffer): void => {
 };
 
 const validateCryptoKey = (
-  key: CryptoKey,
+  key: CryptoKeyLike,
   expectedAlgorithmName: string,
-  requiredUsages: KeyUsage[]
-): CryptoKey => {
+  requiredUsages: string[]
+): CryptoKeyLike => {
   const keyAlgorithmName = key.algorithm?.name;
   if (key.type !== 'secret' || keyAlgorithmName !== expectedAlgorithmName) {
     throw createLocalSpaceError(
@@ -187,7 +218,10 @@ const validateCryptoKey = (
   return key;
 };
 
-const ensureCrypto = (): Crypto => {
+const ensureCrypto = (): {
+  subtle?: SubtleCryptoLike;
+  getRandomValues?: <T extends ArrayBufferView>(array: T) => T;
+} => {
   if (typeof globalThis !== 'undefined' && globalThis.crypto) {
     return globalThis.crypto;
   }
@@ -203,7 +237,7 @@ const ensureCrypto = (): Crypto => {
   );
 };
 
-const resolveSubtle = (options: EncryptionKeyOptions): SubtleCrypto => {
+const resolveSubtle = (options: EncryptionKeyOptions): SubtleCryptoLike => {
   if (options.subtle) {
     return options.subtle;
   }
@@ -217,9 +251,14 @@ const resolveSubtle = (options: EncryptionKeyOptions): SubtleCrypto => {
   return crypto.subtle;
 };
 
+type SnapshottedRandomConfig = {
+  ivGenerator?: () => Uint8Array;
+  randomSource?: (buffer: Uint8Array) => Uint8Array;
+};
+
 const fillRandom = (
   length: number,
-  options: EncryptionPluginOptions
+  options: SnapshottedRandomConfig
 ): Uint8Array => {
   let generated: unknown;
   if (options.ivGenerator) {
@@ -254,21 +293,49 @@ const fillRandom = (
   return copy;
 };
 
+type SnapshottedKeyMaterial = {
+  cryptoKey?: CryptoKeyLike;
+  rawKey?: string | ArrayBuffer;
+  keyDerivation?: {
+    passphrase: string | ArrayBuffer;
+    salt: string | ArrayBuffer;
+    iterations: number;
+    hash: string;
+    length: number;
+  };
+};
+
+const wipeKeyMaterial = (material: SnapshottedKeyMaterial): void => {
+  if (material.rawKey && typeof material.rawKey !== 'string') {
+    new Uint8Array(material.rawKey).fill(0);
+  }
+  material.rawKey = undefined;
+  if (material.keyDerivation) {
+    if (typeof material.keyDerivation.passphrase !== 'string') {
+      new Uint8Array(material.keyDerivation.passphrase).fill(0);
+    }
+    if (typeof material.keyDerivation.salt !== 'string') {
+      new Uint8Array(material.keyDerivation.salt).fill(0);
+    }
+    material.keyDerivation = undefined;
+  }
+};
+
 const importKey = async (
-  options: EncryptionKeyOptions,
-  subtle: SubtleCrypto,
+  material: SnapshottedKeyMaterial,
+  subtle: SubtleCryptoLike,
   algorithmName: string,
-  importedUsages: KeyUsage[]
-): Promise<CryptoKey> => {
-  if (isCryptoKey(options.key)) {
-    return validateCryptoKey(options.key, algorithmName, []);
+  importedUsages: string[]
+): Promise<CryptoKeyLike> => {
+  if (material.cryptoKey) {
+    return validateCryptoKey(material.cryptoKey, algorithmName, []);
   }
 
-  if (options.key !== undefined) {
-    validateRawKey(options.key);
+  if (material.rawKey !== undefined) {
+    validateRawKey(material.rawKey);
     const imported = await subtle.importKey(
       'raw',
-      toArrayBuffer(options.key),
+      toArrayBuffer(material.rawKey),
       { name: algorithmName },
       false,
       importedUsages
@@ -276,7 +343,7 @@ const importKey = async (
     return validateCryptoKey(imported, algorithmName, importedUsages);
   }
 
-  const derivation = options.keyDerivation;
+  const derivation = material.keyDerivation;
   if (!derivation) {
     throw createLocalSpaceError(
       'INVALID_CONFIG',
@@ -296,13 +363,13 @@ const importKey = async (
     {
       name: 'PBKDF2',
       salt: toArrayBuffer(derivation.salt),
-      iterations: derivation.iterations ?? 150000,
-      hash: derivation.hash ?? 'SHA-256',
+      iterations: derivation.iterations,
+      hash: derivation.hash,
     },
     baseKey,
     {
       name: algorithmName,
-      length: derivation.length ?? 256,
+      length: derivation.length,
     },
     false,
     importedUsages
@@ -378,7 +445,9 @@ const parseEncryptedPayload = (value: unknown): EncryptedPayloadBody | null => {
 
 type EncryptionPluginMode = 'gcm' | 'legacy-migration';
 
-const validateKeyOptions = (options: EncryptionKeyOptions): void => {
+const validateAndSnapshotKeyOptions = (
+  options: EncryptionKeyOptions
+): SnapshottedKeyMaterial => {
   if (options.key !== undefined && options.keyDerivation !== undefined) {
     throw createLocalSpaceError(
       'INVALID_CONFIG',
@@ -397,23 +466,88 @@ const validateKeyOptions = (options: EncryptionKeyOptions): void => {
     );
   }
 
-  if (options.key === undefined && options.keyDerivation) {
-    const { iterations = 150000, length = 256 } = options.keyDerivation;
-    if (!Number.isInteger(iterations) || iterations <= 0) {
-      throw createLocalSpaceError(
-        'INVALID_CONFIG',
-        'PBKDF2 iterations must be a positive integer.',
-        { iterations }
-      );
+  if (options.key !== undefined) {
+    if (isCryptoKey(options.key)) {
+      return { cryptoKey: options.key };
     }
-    if (![128, 192, 256].includes(length)) {
-      throw createLocalSpaceError(
-        'INVALID_CONFIG',
-        'Derived AES key length must be 128, 192, or 256 bits.',
-        { keyLength: length }
-      );
+    if (typeof options.key === 'string') {
+      return { rawKey: options.key };
     }
+    return { rawKey: copyArrayBuffer(options.key) };
   }
+
+  const derivation = options.keyDerivation!;
+  if (
+    typeof derivation.passphrase !== 'string' &&
+    !(derivation.passphrase instanceof ArrayBuffer)
+  ) {
+    throw createLocalSpaceError(
+      'INVALID_CONFIG',
+      'PBKDF2 passphrase must be a string or ArrayBuffer.',
+      { configKey: 'keyDerivation.passphrase' }
+    );
+  }
+  if (
+    typeof derivation.salt !== 'string' &&
+    !(derivation.salt instanceof ArrayBuffer)
+  ) {
+    throw createLocalSpaceError(
+      'INVALID_CONFIG',
+      'PBKDF2 salt must be a string or ArrayBuffer.',
+      { configKey: 'keyDerivation.salt' }
+    );
+  }
+  const saltBytes =
+    typeof derivation.salt === 'string'
+      ? new TextEncoder().encode(derivation.salt).byteLength
+      : derivation.salt.byteLength;
+  if (saltBytes === 0) {
+    throw createLocalSpaceError(
+      'INVALID_CONFIG',
+      'PBKDF2 salt must not be empty.',
+      { configKey: 'keyDerivation.salt' }
+    );
+  }
+  const iterations = derivation.iterations ?? 150000;
+  const length = derivation.length ?? 256;
+  const hash = derivation.hash ?? 'SHA-256';
+  if (!Number.isInteger(iterations) || iterations <= 0) {
+    throw createLocalSpaceError(
+      'INVALID_CONFIG',
+      'PBKDF2 iterations must be a positive integer.',
+      { iterations }
+    );
+  }
+  if (![128, 192, 256].includes(length)) {
+    throw createLocalSpaceError(
+      'INVALID_CONFIG',
+      'Derived AES key length must be 128, 192, or 256 bits.',
+      { keyLength: length }
+    );
+  }
+  if (typeof hash !== 'string' || hash.length === 0) {
+    throw createLocalSpaceError(
+      'INVALID_CONFIG',
+      'PBKDF2 hash must be a non-empty string.',
+      { configKey: 'keyDerivation.hash' }
+    );
+  }
+
+  return {
+    keyDerivation: {
+      passphrase:
+        typeof derivation.passphrase === 'string'
+          ? derivation.passphrase
+          : copyArrayBuffer(derivation.passphrase),
+      salt:
+        typeof derivation.salt === 'string'
+          ? derivation.salt
+          : copyArrayBuffer(derivation.salt),
+      iterations,
+      hash,
+      length,
+    },
+  };
 };
 
 const copyCounter = (value: unknown): Uint8Array<ArrayBuffer> => {
@@ -491,6 +625,19 @@ const createEncryptionPlugin = (
       { ivLength }
     );
   }
+  if (
+    mode === 'gcm' &&
+    configuredAlgorithm &&
+    'iv' in configuredAlgorithm &&
+    (configuredAlgorithm as { iv?: unknown }).iv !== undefined
+  ) {
+    throw createLocalSpaceError(
+      'INVALID_CONFIG',
+      'encryptionPlugin generates a fresh IV for every write; do not pass algorithm.iv.',
+      { configKey: 'algorithm.iv' }
+    );
+  }
+
   // NIST SP 800-38D: tags shorter than 96 bits weaken authentication.
   const tagLength = normalOptions?.algorithm?.tagLength;
   if (
@@ -504,7 +651,31 @@ const createEncryptionPlugin = (
     );
   }
 
-  let legacyCtrAlgorithm: AesCtrParams | null = null;
+  const configuredAdditionalData =
+    normalOptions?.algorithm?.additionalData !== undefined
+      ? copyBufferSourceBytes(normalOptions.algorithm.additionalData)
+      : undefined;
+  if (
+    normalOptions?.algorithm?.additionalData !== undefined &&
+    !configuredAdditionalData
+  ) {
+    throw createLocalSpaceError(
+      'INVALID_CONFIG',
+      'AES-GCM additionalData must be a BufferSource.',
+      { configKey: 'algorithm.additionalData' }
+    );
+  }
+
+  const snapshottedRandom: SnapshottedRandomConfig = {
+    ivGenerator: normalOptions?.ivGenerator,
+    randomSource: normalOptions?.randomSource,
+  };
+
+  let legacyCtrAlgorithm: {
+    name: 'AES-CTR';
+    counter: Uint8Array<ArrayBuffer>;
+    length: number;
+  } | null = null;
   if (algorithmName === AES_CTR) {
     const algorithm = legacyOptions?.algorithm;
     if (
@@ -527,26 +698,35 @@ const createEncryptionPlugin = (
     };
   }
 
-  validateKeyOptions(options);
+  const keyMaterial = validateAndSnapshotKeyOptions(options);
   const subtle = resolveSubtle(options);
-  const importedUsages: KeyUsage[] =
+  const importedUsages: string[] =
     mode === 'gcm' ? ['encrypt', 'decrypt'] : ['decrypt'];
-  let keyPromise: Promise<CryptoKey> | null = null;
+  let keyPromise: Promise<CryptoKeyLike> | null = null;
 
   const ensureKey = async (requiredUsage: 'encrypt' | 'decrypt') => {
     if (!keyPromise) {
-      keyPromise = importKey(
-        options,
+      const pending = importKey(
+        keyMaterial,
         subtle,
         algorithmName as string,
         importedUsages
-      ).catch((error) => {
-        throw toLocalSpaceError(
-          error,
-          'INVALID_CONFIG',
-          'Failed to initialize encryption key'
-        );
-      });
+      )
+        .then((imported) => {
+          wipeKeyMaterial(keyMaterial);
+          return imported;
+        })
+        .catch((error) => {
+          if (keyPromise === pending) {
+            keyPromise = null;
+          }
+          throw toLocalSpaceError(
+            error,
+            'INVALID_CONFIG',
+            'Failed to initialize encryption key'
+          );
+        });
+      keyPromise = pending;
     }
     const key = await keyPromise;
     return validateCryptoKey(key, algorithmName as string, [requiredUsage]);
@@ -572,11 +752,23 @@ const createEncryptionPlugin = (
     );
   };
 
-  const bindStorageKey = normalOptions?.bindStorageKey === true;
+  const rawBindStorageKey = normalOptions?.bindStorageKey;
   if (
-    bindStorageKey &&
-    normalOptions?.algorithm?.additionalData !== undefined
+    rawBindStorageKey !== undefined &&
+    rawBindStorageKey !== true &&
+    rawBindStorageKey !== false &&
+    rawBindStorageKey !== 'strict'
   ) {
+    throw createLocalSpaceError(
+      'INVALID_CONFIG',
+      'bindStorageKey must be a boolean or "strict".',
+      { configKey: 'bindStorageKey' }
+    );
+  }
+  const bindStorageKey =
+    rawBindStorageKey === true || rawBindStorageKey === 'strict';
+  const strictStorageKeyBinding = rawBindStorageKey === 'strict';
+  if (bindStorageKey && configuredAdditionalData !== undefined) {
     throw createLocalSpaceError(
       'INVALID_CONFIG',
       'bindStorageKey derives AES-GCM additionalData; do not also set algorithm.additionalData.',
@@ -601,16 +793,20 @@ const createEncryptionPlugin = (
   const encryptionAlgorithm = (
     iv: Uint8Array,
     additionalData?: Uint8Array
-  ): AesGcmParams => ({
-    ...(normalOptions?.algorithm ?? {
-      name: AES_GCM,
-      iv: iv as BufferSource,
-    }),
+  ): {
+    name: 'AES-GCM';
+    iv: Uint8Array;
+    tagLength?: number;
+    additionalData?: Uint8Array;
+  } => ({
     name: AES_GCM,
-    iv: iv as BufferSource,
+    iv,
+    ...(tagLength !== undefined ? { tagLength } : {}),
     ...(additionalData
-      ? { additionalData: additionalData as BufferSource }
-      : {}),
+      ? { additionalData }
+      : configuredAdditionalData
+        ? { additionalData: configuredAdditionalData.slice() }
+        : {}),
   });
 
   const serializeValue = async (
@@ -654,11 +850,11 @@ const createEncryptionPlugin = (
       }
       const cryptoKey = await ensureKey('encrypt');
       const payloadBytes = await serializeValue(value, itemKey);
-      const iv = fillRandom(ivLength, normalOptions);
+      const iv = fillRandom(ivLength, snapshottedRandom);
       const encrypted = await subtle.encrypt(
         encryptionAlgorithm(iv, additionalData),
         cryptoKey,
-        payloadBytes as BufferSource
+        payloadBytes
       );
 
       return createPluginEnvelope('encryption', {
@@ -697,7 +893,7 @@ const createEncryptionPlugin = (
       const cryptoKey = await ensureKey('decrypt');
       const iv = new Uint8Array(serializer.stringToBuffer(payload.iv));
       const data = new Uint8Array(serializer.stringToBuffer(payload.data));
-      let decryptAlgorithm: AlgorithmIdentifier;
+      let decryptAlgorithm: object;
       if (algorithmName === AES_CBC) {
         if (iv.byteLength !== 16) {
           throw createLocalSpaceError(
@@ -706,18 +902,25 @@ const createEncryptionPlugin = (
             { algorithm: AES_CBC, ivByteLength: iv.byteLength }
           );
         }
-        decryptAlgorithm = { name: AES_CBC, iv } as AesCbcParams;
+        decryptAlgorithm = { name: AES_CBC, iv };
       } else if (algorithmName === AES_CTR) {
         decryptAlgorithm = legacyCtrAlgorithm!;
       } else {
         decryptAlgorithm = encryptionAlgorithm(iv);
       }
       // Values written before bindStorageKey was enabled carry no additional
-      // data; they remain readable (and unbound) until rewritten.
+      // data; when bindStorageKey is `true` they remain readable until
+      // rewritten. `'strict'` rejects unbound ciphertexts without fallback.
       const plainBuffer = additionalData
-        ? await subtle
-            .decrypt(encryptionAlgorithm(iv, additionalData), cryptoKey, data)
-            .catch(() => subtle.decrypt(decryptAlgorithm, cryptoKey, data))
+        ? strictStorageKeyBinding
+          ? await subtle.decrypt(
+              encryptionAlgorithm(iv, additionalData),
+              cryptoKey,
+              data
+            )
+          : await subtle
+              .decrypt(encryptionAlgorithm(iv, additionalData), cryptoKey, data)
+              .catch(() => subtle.decrypt(decryptAlgorithm, cryptoKey, data))
         : await subtle.decrypt(decryptAlgorithm, cryptoKey, data);
       const decoded = new TextDecoder('utf-8', { fatal: true }).decode(
         plainBuffer
@@ -777,22 +980,34 @@ const createEncryptionPlugin = (
     afterGetItems: async <T>(
       entries: BatchResponse<T>,
       context: PluginContext
-    ): Promise<BatchResponse<T>> =>
-      Promise.all(
+    ): Promise<BatchResponse<T>> => {
+      const isBackgroundCleanup = hasPluginInternalOperation(
+        context,
+        TTL_BACKGROUND_CLEANUP_OPERATION
+      );
+      return Promise.all(
         entries.map(async ({ key: itemKey, value }) => {
-          const payload = readPayload(value, itemKey);
-          return payload
-            ? {
-                key: itemKey,
-                value: await decryptValue<T>(
-                  payload,
-                  itemKey,
-                  storageKeyData(itemKey, context)
-                ),
-              }
-            : { key: itemKey, value };
+          try {
+            const payload = readPayload(value, itemKey);
+            return payload
+              ? {
+                  key: itemKey,
+                  value: await decryptValue<T>(
+                    payload,
+                    itemKey,
+                    storageKeyData(itemKey, context)
+                  ),
+                }
+              : { key: itemKey, value };
+          } catch (error) {
+            if (isBackgroundCleanup) {
+              return { key: itemKey, value: null };
+            }
+            throw error;
+          }
         })
-      ),
+      );
+    },
   };
 };
 

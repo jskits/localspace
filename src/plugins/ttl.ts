@@ -15,6 +15,7 @@ import {
 } from '../core/plugin-envelope.js';
 import {
   getPluginStoredValueRemover,
+  getTransactionScopeInternalControls,
   hasPluginInternalOperation,
   markBuiltInStorageTransformPlugin,
   markPluginBackgroundTaskController,
@@ -43,11 +44,14 @@ export interface TTLPluginOptions {
 }
 
 type TTLMetadata = {
-  timer?: ReturnType<typeof setInterval> | null;
+  timer?: ReturnType<typeof setInterval> | ReturnType<typeof setTimeout> | null;
+  timerKind?: 'interval' | 'timeout' | null;
   cleanupPromise?: Promise<void> | null;
   paused?: boolean;
   stopped?: boolean;
 };
+
+const MAX_TIMER_DELAY_MS = 2_147_483_647;
 
 type TtlPayloadBody<T> = {
   data: T;
@@ -205,6 +209,28 @@ const notifyExpiredInBackground = (
   void notifyExpired(key, value, context, options).catch(() => undefined);
 };
 
+const dispatchExpireNotification = async (
+  key: string,
+  value: unknown,
+  context: PluginContext,
+  options: TTLPluginOptions
+): Promise<void> => {
+  if (hasPluginInternalOperation(context, TTL_BACKGROUND_CLEANUP_OPERATION)) {
+    notifyExpiredInBackground(key, value, context, options);
+    return;
+  }
+  if (context.transactionScope) {
+    const controls = getTransactionScopeInternalControls(
+      context.transactionScope
+    );
+    if (controls) {
+      controls.onCommit(() => notifyExpired(key, value, context, options));
+      return;
+    }
+  }
+  await notifyExpired(key, value, context, options);
+};
+
 /**
  * Removes expired keys and resolves to the keys actually removed. Outside a
  * transaction, a key is only removed while it still holds the expired value
@@ -215,6 +241,12 @@ const removeExpiredKeys = async (
   context: PluginContext
 ): Promise<string[]> => {
   if (context.transactionScope) {
+    const controls = getTransactionScopeInternalControls(
+      context.transactionScope
+    );
+    if (controls) {
+      return controls.removeStoredValues(keys);
+    }
     for (const key of keys) {
       await context.transactionScope.remove(key);
     }
@@ -229,6 +261,36 @@ const removeExpiredKeys = async (
   return keys;
 };
 
+const scheduleLongTimeout = (
+  context: PluginContext,
+  options: TTLPluginOptions,
+  metadata: TTLMetadata,
+  remainingMs: number
+): void => {
+  if (metadata.paused || metadata.stopped) {
+    return;
+  }
+  const delay = Math.min(remainingMs, MAX_TIMER_DELAY_MS);
+  const nextRemaining = remainingMs - delay;
+  metadata.timerKind = 'timeout';
+  metadata.timer = setTimeout(() => {
+    metadata.timer = null;
+    metadata.timerKind = null;
+    if (metadata.paused || metadata.stopped) {
+      return;
+    }
+    if (nextRemaining > 0) {
+      scheduleLongTimeout(context, options, metadata, nextRemaining);
+      return;
+    }
+    void cleanupExpired(context, metadata);
+    if (options.cleanupInterval) {
+      scheduleLongTimeout(context, options, metadata, options.cleanupInterval);
+    }
+  }, delay);
+  (metadata.timer as { unref?: () => void }).unref?.();
+};
+
 const scheduleCleanup = (
   context: PluginContext,
   options: TTLPluginOptions,
@@ -237,17 +299,23 @@ const scheduleCleanup = (
   if (metadata.paused || metadata.stopped) {
     return;
   }
-  if (!options.cleanupInterval || options.cleanupInterval <= 0) {
+  const interval = options.cleanupInterval;
+  if (!interval || !Number.isFinite(interval) || interval <= 0) {
     return;
   }
   if (metadata.timer) {
     return;
   }
+  if (interval > MAX_TIMER_DELAY_MS) {
+    scheduleLongTimeout(context, options, metadata, interval);
+    return;
+  }
+  metadata.timerKind = 'interval';
   metadata.timer = setInterval(() => {
     if (!metadata.paused && !metadata.stopped) {
       void cleanupExpired(context, metadata);
     }
-  }, options.cleanupInterval);
+  }, interval);
   // A periodic sweep must not keep a Node.js or React Native process alive.
   (metadata.timer as { unref?: () => void }).unref?.();
 };
@@ -256,8 +324,13 @@ const stopCleanupTimer = (metadata: TTLMetadata): boolean => {
   if (!metadata.timer) {
     return false;
   }
-  clearInterval(metadata.timer);
+  if (metadata.timerKind === 'timeout') {
+    clearTimeout(metadata.timer);
+  } else {
+    clearInterval(metadata.timer);
+  }
   metadata.timer = null;
+  metadata.timerKind = null;
   return true;
 };
 
@@ -362,13 +435,7 @@ const createTtlPlugin = (options: TTLPluginOptions = {}): LocalSpacePlugin => ({
         () => false
       );
       if (removed) {
-        if (
-          hasPluginInternalOperation(context, TTL_BACKGROUND_CLEANUP_OPERATION)
-        ) {
-          notifyExpiredInBackground(key, payload.data, context, options);
-        } else {
-          await notifyExpired(key, payload.data, context, options);
-        }
+        await dispatchExpireNotification(key, payload.data, context, options);
       }
       return null;
     }
@@ -401,44 +468,65 @@ const createTtlPlugin = (options: TTLPluginOptions = {}): LocalSpacePlugin => ({
     context: PluginContext
   ): Promise<BatchResponse<T>> => {
     const now = Date.now();
-    const expiredKeys: string[] = [];
-    const expiredEntries: Array<{ key: string; value: unknown }> = [];
+    const expiredByKey = new Map<string, unknown>();
+    const nonExpiredKeys = new Set<string>();
 
-    const result = entries.map(({ key, value }) => {
+    const parsedEntries = entries.map(({ key, value }) => {
       const payload = parseTtlPayload(value);
       if (!payload) {
-        return { key, value };
+        if (value !== null) {
+          nonExpiredKeys.add(key);
+        }
+        return { key, value, expired: false as const, data: value };
       }
       if (payload.expiresAt <= now) {
-        markPluginValueHidden(context, key);
-        expiredKeys.push(key);
-        expiredEntries.push({
-          key,
-          value: payload.data,
-        });
-        return { key, value: null };
+        if (!expiredByKey.has(key)) {
+          expiredByKey.set(key, payload.data);
+        }
+        return { key, value, expired: true as const, data: payload.data };
       }
-      return { key, value: unwrapTtlData<T>(payload) };
+      nonExpiredKeys.add(key);
+      return {
+        key,
+        value,
+        expired: false as const,
+        data: unwrapTtlData<T>(payload),
+      };
     });
+
+    const expiredKeys: string[] = [];
+    const expiredEntries: Array<{ key: string; value: unknown }> = [];
+    for (const [key, data] of expiredByKey.entries()) {
+      if (nonExpiredKeys.has(key)) {
+        // A later read in the same batch already observed a fresh value for
+        // this key; leave storage intact and do not hide the fresh slot.
+        continue;
+      }
+      markPluginValueHidden(context, key);
+      expiredKeys.push(key);
+      expiredEntries.push({ key, value: data });
+    }
+
+    const result = parsedEntries.map((entry) =>
+      entry.expired
+        ? { key: entry.key, value: null }
+        : { key: entry.key, value: entry.data as T | null }
+    );
 
     // Remove expired keys in batch
     if (expiredKeys.length > 0) {
       const removedKeys = new Set(
         await removeExpiredKeys(expiredKeys, context).catch(() => [])
       );
-      // Notify only after every expired key has been removed.
+      // Notify only after every expired key has been removed, at most once per key.
       for (const entry of expiredEntries) {
         if (removedKeys.has(entry.key)) {
-          if (
-            hasPluginInternalOperation(
-              context,
-              TTL_BACKGROUND_CLEANUP_OPERATION
-            )
-          ) {
-            notifyExpiredInBackground(entry.key, entry.value, context, options);
-          } else {
-            await notifyExpired(entry.key, entry.value, context, options);
-          }
+          await dispatchExpireNotification(
+            entry.key,
+            entry.value,
+            context,
+            options
+          );
         }
       }
     }
@@ -447,10 +535,21 @@ const createTtlPlugin = (options: TTLPluginOptions = {}): LocalSpacePlugin => ({
   },
 });
 
+const snapshotTtlOptions = (
+  options: TTLPluginOptions = {}
+): TTLPluginOptions => ({
+  defaultTTL: options.defaultTTL,
+  keyTTL: options.keyTTL ? { ...options.keyTTL } : undefined,
+  cleanupInterval: options.cleanupInterval,
+  cleanupBatchSize: options.cleanupBatchSize,
+  onExpire: options.onExpire,
+});
+
 export const ttlPlugin = (options: TTLPluginOptions = {}): LocalSpacePlugin => {
+  const snapshot = snapshotTtlOptions(options);
   const plugin = markPluginBackgroundTaskController(
-    createTtlPlugin(options),
-    (context) => pauseCleanup(context, options)
+    createTtlPlugin(snapshot),
+    (context) => pauseCleanup(context, snapshot)
   );
   return markBuiltInStorageTransformPlugin(plugin, 'ttl');
 };

@@ -68,7 +68,8 @@ const readCurrentValues = async (
   context: PluginContext
 ): Promise<Map<string, unknown>> => {
   const values = new Map<string, unknown>();
-  await context.instance.iterate<StorageValue, void>((value, key) => {
+  const reader = context.transactionScope ?? context.instance;
+  await reader.iterate<StorageValue, void>((value, key) => {
     values.set(key, value);
   });
   return values;
@@ -132,7 +133,6 @@ export const sizeLimitPlugin = (
 
   return {
     name: 'size-limit-example',
-    priority: -10,
     beforeSet: async (key, value, context) => {
       await assertWithinLimit(new Map([[key, value]]), context);
       return value;

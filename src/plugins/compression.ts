@@ -6,7 +6,7 @@ import type {
 } from '../types.js';
 import { normalizeBatchEntries } from '../utils/helpers.js';
 import { createLocalSpaceError, toLocalSpaceError } from '../errors.js';
-import serializer from '../utils/serializer.js';
+import serializer, { isCanonicalBase64 } from '../utils/serializer.js';
 import { compressToUint8Array, decompressFromUint8Array } from 'lz-string';
 import {
   createPluginEnvelope,
@@ -15,7 +15,11 @@ import {
   readOwnPayloadField,
   readPluginEnvelope,
 } from '../core/plugin-envelope.js';
-import { markBuiltInStorageTransformPlugin } from '../core/plugin-capabilities.js';
+import {
+  hasPluginInternalOperation,
+  markBuiltInStorageTransformPlugin,
+  TTL_BACKGROUND_CLEANUP_OPERATION,
+} from '../core/plugin-capabilities.js';
 import { copyUint8ArrayBytes } from '../utils/binary-brand.js';
 
 export interface CompressionCodec {
@@ -43,9 +47,6 @@ type ParsedCompressionPayload = {
   versioned: boolean;
 };
 
-const BASE64_PATTERN =
-  /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
-
 const invalidCompressionPayload = (reason: string) =>
   createLocalSpaceError(
     'DESERIALIZATION_FAILED',
@@ -70,11 +71,7 @@ const validateCompressionPayload = (
   ) {
     throw invalidCompressionPayload('invalid-algorithm');
   }
-  if (
-    typeof data !== 'string' ||
-    data.length % 4 !== 0 ||
-    !BASE64_PATTERN.test(data)
-  ) {
+  if (typeof data !== 'string' || !isCanonicalBase64(data)) {
     throw invalidCompressionPayload('invalid-data');
   }
   if (
@@ -321,13 +318,20 @@ const createCompressionPlugin = (
       ),
     afterGetItems: async <T>(
       entries: BatchResponse<T>,
-      _context: PluginContext
-    ): Promise<BatchResponse<T>> =>
-      Promise.all(
+      context: PluginContext
+    ): Promise<BatchResponse<T>> => {
+      const isBackgroundCleanup = hasPluginInternalOperation(
+        context,
+        TTL_BACKGROUND_CLEANUP_OPERATION
+      );
+      return Promise.all(
         entries.map(async ({ key, value }) => {
           try {
             return { key, value: await decompressValue(value) };
           } catch (error) {
+            if (isBackgroundCleanup) {
+              return { key, value: null };
+            }
             throw toLocalSpaceError(
               error,
               'DESERIALIZATION_FAILED',
@@ -336,7 +340,8 @@ const createCompressionPlugin = (
             );
           }
         })
-      ),
+      );
+    },
   };
 };
 

@@ -149,13 +149,25 @@ export const broadcastNotificationPlugin = (
 
     try {
       const channel = new BroadcastChannel(desiredName);
+      // Avoid closing over an ephemeral write PluginContext (operationState,
+      // transactionScope) for the lifetime of the BroadcastChannel.
+      const { instance, instanceToken, driver, metadata: sharedMetadata } = context;
       channel.onmessage = (event) => {
         const message: unknown = event.data;
         if (!isStorageNotification(message)) {
           return;
         }
         if (message.source !== metadata.source) {
-          runInBackground(receive(message, context));
+          const messageContext: PluginContext = {
+            instance,
+            instanceToken,
+            driver: instance.driver() ?? driver,
+            config: instance.config(),
+            metadata: sharedMetadata,
+            operation: null,
+            operationState: Object.create(null) as Record<string, unknown>,
+          };
+          runInBackground(receive(message, messageContext));
         }
       };
       metadata.channel = channel;

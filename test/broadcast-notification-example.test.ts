@@ -25,16 +25,19 @@ class BroadcastChannelMock {
   close() {}
 }
 
-const createContext = (): PluginContext =>
-  ({
-    config: {
-      name: 'broadcast-test',
-      storeName: 'notifications',
-    },
-    driver: 'memoryStorageWrapper',
+const createContext = (): PluginContext => {
+  const config = { name: 'broadcast-test', storeName: 'notifications' };
+  const driver = 'memoryStorageWrapper';
+  return {
+    instance: { driver: () => driver, config: () => config },
+    instanceToken: {},
+    config,
+    driver,
+    operation: null,
     metadata: Object.create(null),
     operationState: Object.create(null),
-  }) as PluginContext;
+  } as PluginContext;
+};
 
 describe('broadcast notification plugin example', () => {
   afterEach(() => {
@@ -82,6 +85,31 @@ describe('broadcast notification plugin example', () => {
     await vi.waitFor(() =>
       expect(onError).toHaveBeenCalledWith(failure, context)
     );
+  });
+
+  it('creates a fresh operation state when receiving a remote message', async () => {
+    vi.stubGlobal('BroadcastChannel', BroadcastChannelMock);
+    const onMessage = vi.fn();
+    const plugin = broadcastNotificationPlugin({ onMessage });
+    const context = createContext();
+    context.operationState.local = 'private';
+    await plugin.onInit?.(context);
+    const channel = BroadcastChannelMock.instances[0];
+    const message = {
+      driver: context.driver,
+      key: 'remote',
+      operation: 'set',
+      source: 'peer',
+      timestamp: Date.now(),
+    };
+    channel.onmessage?.({ data: message } as MessageEvent);
+    channel.onmessage?.({ data: message } as MessageEvent);
+    const incoming = onMessage.mock.calls[0][1] as PluginContext;
+    expect(incoming.instanceToken).toBe(context.instanceToken);
+    expect(incoming.metadata).toBe(context.metadata);
+    expect(incoming.transactionScope).toBeUndefined();
+    expect(incoming.operationState).toEqual({});
+    expect(incoming.operationState).not.toBe(onMessage.mock.calls[1][1].operationState);
   });
 
   it('ignores malformed messages from a shared channel', async () => {

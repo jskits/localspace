@@ -181,12 +181,47 @@ async function createOwnsKey(
   );
 }
 
+type SharedReactNativeState = {
+  registeredStoreCache: WeakMap<ReactNativeAsyncStorage, Set<string>>;
+  registryUpdates: WeakMap<ReactNativeAsyncStorage, Promise<void>>;
+};
+
+const RN_STATE_SYMBOL = Symbol.for('localspace.reactNativeState.v3');
+
+const getSharedReactNativeState = (): SharedReactNativeState => {
+  const scope = globalThis as Record<PropertyKey, unknown>;
+  const existing = scope[RN_STATE_SYMBOL] as
+    | Partial<SharedReactNativeState>
+    | undefined;
+  if (
+    existing &&
+    existing.registeredStoreCache instanceof WeakMap &&
+    existing.registryUpdates instanceof WeakMap
+  ) {
+    return existing as SharedReactNativeState;
+  }
+  const created: SharedReactNativeState = {
+    registeredStoreCache: new WeakMap(),
+    registryUpdates: new WeakMap(),
+  };
+  try {
+    Object.defineProperty(scope, RN_STATE_SYMBOL, {
+      value: created,
+      enumerable: false,
+      configurable: false,
+      writable: false,
+    });
+    return created;
+  } catch {
+    return created;
+  }
+};
+
+const sharedReactNativeState = getSharedReactNativeState();
+
 // Named stores known to be registered, shared by every instance using the same
 // adapter so that a registry drop through any instance forces re-registration.
-const registeredStoreCache = new WeakMap<
-  ReactNativeAsyncStorage,
-  Set<string>
->();
+const registeredStoreCache = sharedReactNativeState.registeredStoreCache;
 
 const registeredStoreCacheKey = (name: string, storeName: string): string =>
   JSON.stringify([name, storeName]);
@@ -203,7 +238,7 @@ const getRegisteredStoreCache = (
   return cache;
 };
 
-const registryUpdates = new WeakMap<ReactNativeAsyncStorage, Promise<void>>();
+const registryUpdates = sharedReactNativeState.registryUpdates;
 
 // AsyncStorage has no atomic read-modify-write, so registry updates through the
 // same adapter run one at a time; concurrent first writes to two named stores

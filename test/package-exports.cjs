@@ -220,6 +220,24 @@ async function main() {
       error instanceof esm.LocalSpaceError && error.code === 'INVALID_CONFIG'
   );
 
+  // CJS and ESM drivers can concurrently register stores on one adapter.
+  const shared = { name: 'mixed-rn', reactNativeAsyncStorage: esmAdapter };
+  const first = await cjsReactNative.createReactNativeInstance(cjs.default, {
+    ...shared,
+    storeName: 'a',
+  });
+  const second = await esmReactNative.createReactNativeInstance(esm.default, {
+    ...shared,
+    storeName: 'b',
+  });
+  const parent = await esmReactNative.createReactNativeInstance(esm.default, shared);
+  await Promise.all([first.setItem('x', 1), second.setItem('y', 2)]);
+  assert.deepEqual(await parent.keys(), []);
+  await second.dropInstance({ name: shared.name });
+  await first.setItem('z', 3);
+  assert.deepEqual(await parent.keys(), []);
+  await Promise.all([first.close(), second.close(), parent.close()]);
+
   // Operation metadata, transform ordering and transaction controls must
   // cross the CJS/ESM boundary together.
   for (const [host, plugins] of [

@@ -473,11 +473,26 @@ const createTtlPlugin = (options: TTLPluginOptions = {}): LocalSpacePlugin => ({
     context: PluginContext
   ): Promise<BatchResponse<T>> => {
     const now = Date.now();
+    const isBackgroundCleanup = hasPluginInternalOperation(
+      context,
+      TTL_BACKGROUND_CLEANUP_OPERATION
+    );
     const expiredByKey = new Map<string, unknown>();
     const nonExpiredKeys = new Set<string>();
 
     const parsedEntries = entries.map(({ key, value }) => {
-      const payload = parseTtlPayload(value);
+      let payload: TtlPayloadBody<unknown> | null;
+      try {
+        payload = parseTtlPayload(value);
+      } catch (error) {
+        if (isBackgroundCleanup) {
+          // Skip malformed TTL envelopes during periodic background sweeps so
+          // one corrupt record does not prevent sweeping valid expired keys.
+          markPluginValueHidden(context, key);
+          return { key, value, expired: false as const, data: null };
+        }
+        throw error;
+      }
       if (!payload) {
         if (value !== null) {
           nonExpiredKeys.add(key);

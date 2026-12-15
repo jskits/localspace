@@ -3,7 +3,32 @@ import { webcrypto } from 'node:crypto';
 import { LocalSpace } from '../src/localspace';
 import { encryptionPlugin, ttlPlugin } from '../src/index';
 
+import { createPluginEnvelope } from '../src/core/plugin-envelope';
+import { getRawMemoryValue, setRawMemoryValue } from './utils/raw-memory';
+
 describe('TTL background sweep', () => {
+  it('leaves malformed TTL records in place and sweeps valid expirations', async () => {
+    const config = { name: 'ttl-malformed-sweep', storeName: 'store' };
+    const onExpire = vi.fn();
+    const store = new LocalSpace({
+      ...config,
+      driver: 'memoryStorageWrapper',
+      plugins: [ttlPlugin({ defaultTTL: 1, cleanupInterval: 10, onExpire })],
+    });
+    const corrupt = createPluginEnvelope('ttl', { expiresAt: 'bad', data: 1 });
+    await setRawMemoryValue(config, 'corrupt', corrupt);
+    try {
+      await store.setItem('expired', 2);
+      await vi.waitFor(() => expect(onExpire).toHaveBeenCalledWith('expired', 2));
+      expect(await getRawMemoryValue(config, 'corrupt')).toEqual(corrupt);
+      await expect(store.getItems(['corrupt'])).rejects.toMatchObject({
+        code: 'DESERIALIZATION_FAILED',
+      });
+    } finally {
+      await store.close();
+    }
+  });
+
   it('reads every stored entry once per sweep', async () => {
     const subtle = webcrypto.subtle as unknown as SubtleCrypto;
     const decrypt = vi.fn(subtle.decrypt.bind(subtle));

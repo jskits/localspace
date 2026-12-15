@@ -1,7 +1,7 @@
 # Baseline comparisons
 
 `baselines/v2.1.0.json` pins both the source tag and the integrity of the
-published npm artifact used as the LocalSpace 3.0 comparison baseline. The
+published npm artifact used as the LocalSpace 3.x comparison baseline. The
 benchmark contract is intentionally small enough to run repeatedly and covers
 default IndexedDB startup, single-item throughput, iteration, batch operations,
 transactions, and the three legacy tuning mechanisms.
@@ -40,16 +40,14 @@ retain the same-run JSON evidence.
 
 ## Release evidence workflow
 
-`benchmark-results/release-3.0.1.json`, when present, is the authoritative
-same-run evidence for the release candidate. Evidence files for earlier
-releases, such as `release-3.0.0.json`, are kept as a record of what those tags
-shipped. Do not duplicate its current
-measurements in prose: those copies become stale after the next source or
-package change. Generate the report with:
+`benchmark-results/release-3.1.0.json` records the same-run evidence for the
+3.1.0 release candidate. Keep earlier reports with their original releases.
+Refer to the JSON for measurements so that the numbers stay current when the
+package changes. Generate the report from the repository root.
 
 ```sh
 node scripts/compare-v2.1-baseline.mjs --skip-legacy-probes \
-  --output benchmark-results/release-3.0.1.json
+  --output benchmark-results/release-3.1.0.json
 ```
 
 Run it only after the last source change, from a clean worktree at the candidate
@@ -93,8 +91,8 @@ shipping value format.
 Neither file can be regenerated: `prewarmTransactions`, `connectionIdleMs`, and
 `maxConcurrentTransactions` no longer exist in the source, so the "before"
 configuration is unreachable from the current tree. They are retained only as
-the raw backing for the removal decision below. Current 3.0 performance claims
-must come from a freshly generated `benchmark-results/release-3.0.1.json`.
+the raw backing for the removal decision below. Use the same-run report for
+the release being evaluated for current performance measurements.
 
 Before removal, the candidate's prewarm-on and prewarm-off ready medians were
 both 0.4 ms. The pinned 2.1.0 artifact measured 0.4 ms with prewarm and 0.5 ms

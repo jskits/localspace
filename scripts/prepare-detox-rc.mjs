@@ -32,9 +32,10 @@ assert.match(
   '--expected-commit must be the exact 40-character release commit.'
 );
 
-const versionMatch = /^localspace@(3\.0\.0-rc\.(?:0|[1-9]\d*))$/.exec(
-  packageSpecifier
-);
+const versionMatch =
+  /^localspace@((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)-rc\.(?:0|[1-9]\d*))$/.exec(
+    packageSpecifier
+  );
 assert.ok(
   versionMatch,
   'Detox requires an exact published specifier such as localspace@3.0.0-rc.1.'

@@ -43,6 +43,24 @@ describe('Detox RC package tools', () => {
     expect(result.stderr).toContain('exact published specifier');
   });
 
+  it('accepts exact RC specifiers beyond 3.0.0 (for example 3.0.2-rc.1) past format validation', () => {
+    const result = spawnSync(
+      process.execPath,
+      [
+        'scripts/prepare-detox-rc.mjs',
+        '--package-spec',
+        'localspace@3.0.2-rc.1',
+        '--output-directory',
+        temporaryDirectory(),
+        '--expected-commit',
+        '0'.repeat(40),
+      ],
+      { cwd: process.cwd(), encoding: 'utf8' }
+    );
+
+    expect(result.stderr).not.toContain('exact published specifier');
+  });
+
   it('rejects a fixture that still resolves workspace:*', () => {
     const repository = temporaryDirectory();
     const fixture = path.join(repository, 'integration', 'fixture');

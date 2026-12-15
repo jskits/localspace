@@ -88,7 +88,17 @@ const encryptionAlgorithm: EncryptionAlgorithm = {
 const encryptionOptions: EncryptionPluginOptions = {
   key: '0123456789abcdef0123456789abcdef',
   algorithm: encryptionAlgorithm,
+  bindStorageKey: 'strict',
 };
+type JsonValue =
+  | null
+  | boolean
+  | number
+  | string
+  | JsonValue[]
+  | { [key: string]: JsonValue };
+const jsonPayload: JsonValue = { ok: [true, 1, 'two', null] };
+void instance.setItem('json-payload', jsonPayload);
 const encryption = encryptionPlugin(encryptionOptions);
 const legacyEncryptionOptions: LegacyEncryptionMigrationOptions = {
   key: '0123456789abcdef0123456789abcdef',

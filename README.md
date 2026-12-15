@@ -433,7 +433,7 @@ Common codes include `DRIVER_UNAVAILABLE`, `DRIVER_NOT_INITIALIZED`,
 | Firefox      | exact engine build resolved by the frozen Playwright lockfile                                              | Firefox project plus logged Playwright and engine versions                 |
 | WebKit       | exact engine build resolved by the frozen Playwright lockfile                                              | WebKit project plus logged Playwright and engine versions                  |
 | Safari       | exact stable Safari build recorded for the release candidate                                               | real Safari smoke before GA; Playwright WebKit is a separate preflight     |
-| Node.js      | LTS 22 and 24 for package import, JavaScript tests, and custom drivers; no built-in persistent Node driver | Node CI matrix; browser-facing TypeScript declarations require the DOM lib |
+| Node.js      | LTS 22 and 24 for package import, JavaScript tests, and custom drivers; no built-in persistent Node driver | Node CI matrix; TypeScript declarations compile without the DOM lib        |
 | React Native | 0.83.x with AsyncStorage 2.2.x release fixture                                                             | official Jest mock plus iOS Detox against the exact registry RC tarball    |
 
 This matrix is deliberately evidence-shaped: one Playwright project does not

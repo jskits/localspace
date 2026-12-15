@@ -37,6 +37,12 @@ export type StorageValue =
   | StorageValue[]
   | { [key: string]: StorageValue };
 
+type BlobLike = {
+  readonly size: number;
+  readonly type: string;
+  arrayBuffer(): Promise<ArrayBuffer>;
+};
+
 type UnsupportedStorageObject =
   | Date
   | RegExp
@@ -48,7 +54,7 @@ type UnsupportedStorageObject =
   | Error
   | DataView
   | SharedArrayBuffer
-  | Blob
+  | BlobLike
   | ((...args: never[]) => unknown);
 
 /**
@@ -63,11 +69,15 @@ type StorageValueInputShape<T> = T extends StoragePrimitive | StorageBinary
     : T extends readonly unknown[]
       ? { [Key in keyof T]: StorageValueInput<T[Key]> }
       : T extends object
-        ? { [Key in keyof T]: StorageValueInput<T[Key]> }
+        ? {
+            [Key in keyof T]: Key extends symbol
+              ? never
+              : StorageValueInput<T[Key]>;
+          }
         : never;
 
 export type StorageValueInput<T> = [T] extends [StorageValue]
-  ? [StorageValue] extends [T]
+  ? [keyof T & symbol] extends [never]
     ? T
     : StorageValueInputShape<T>
   : StorageValueInputShape<T>;
@@ -85,7 +95,7 @@ export interface LocalSpaceConfig {
    * Browsers default to 'relaxed'; set to 'strict' for migrations or
    * other flows that must flush before continuing.
    */
-  durability?: IDBTransactionOptions['durability'];
+  durability?: 'default' | 'relaxed' | 'strict';
 
   /**
    * Optional Storage Buckets configuration (when supported by the browser).
@@ -333,27 +343,13 @@ export interface Serializer {
 }
 
 /**
- * Driver support map
- */
-export interface DriverSupportMap {
-  [driverName: string]: boolean;
-}
-
-/**
- * Defined drivers map
- */
-export interface DefinedDriversMap {
-  [driverName: string]: Driver;
-}
-
-/**
  * Database info stored internally
  */
 export interface DbInfo extends LocalSpaceConfig {
-  db?: IDBDatabase | null;
+  db?: unknown;
   serializer?: Serializer;
   keyPrefix?: string;
-  idbFactory?: IDBFactory | null;
+  idbFactory?: unknown;
   idbContextId?: string;
 }
 

@@ -242,6 +242,35 @@ const runTypeProbes = (consumerRoot) => {
       cwd: consumerRoot,
     }
   );
+  // Verify published declarations also compile without the DOM lib (Node / React Native).
+  writeFileSync(
+    path.join(typeRoot, 'tsconfig.nodom.json'),
+    `${JSON.stringify(
+      {
+        compilerOptions: {
+          target: 'ES2020',
+          module: 'Node16',
+          moduleResolution: 'Node16',
+          lib: ['ES2020'],
+          types: [],
+          strict: true,
+          noEmit: true,
+          skipLibCheck: false,
+          esModuleInterop: true,
+        },
+        include: ['consumer.mts', 'consumer.cts'],
+      },
+      null,
+      2
+    )}\n`
+  );
+  run(
+    process.execPath,
+    [typescriptCli, '-p', path.join(typeRoot, 'tsconfig.nodom.json')],
+    {
+      cwd: consumerRoot,
+    }
+  );
 };
 
 const verifySourceMapStack = (consumerRoot) => {

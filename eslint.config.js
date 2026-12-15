@@ -17,7 +17,7 @@ export default [
       '.nyc_output/**',
       'coverage/**',
       'dist/**',
-      'docs/generated/**',
+      'generated-docs/**',
       'integration/**',
       'playwright-report/**',
       'test-results/**',

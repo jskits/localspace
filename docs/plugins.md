@@ -82,12 +82,23 @@ when plugin state must span lifecycle and operation hooks.
 Plugins are sorted by descending `priority`. Equal priorities keep registration
 order.
 
-- before hooks run from highest to lowest priority;
-- after hooks run in reverse, from lowest to highest priority;
-- initialization follows before order;
-- destruction follows reverse order.
+Value hooks (`beforeSet`, `afterSet`, `beforeSetItems`, `afterSetItems`,
+`afterGet`, `afterGetItems`, and `iterate`) run in a two-phase pipeline so
+application plugins always observe logical values rather than raw storage
+envelopes:
 
-This creates a nested transform pipeline. The built-in priorities are:
+- On writes (`beforeSet` / `beforeSetItems`), all custom (`logical`) plugins
+  run first (highest to lowest priority), followed by the built-in
+  (`storage-transform`) plugins (highest to lowest priority).
+- On reads (`afterGet` / `afterGetItems` / `iterate`), the built-in
+  (`storage-transform`) plugins run first in reverse order (lowest to highest
+  priority), followed by custom (`logical`) plugins in reverse order.
+- Non-value hooks (`beforeGet`, `beforeRemove`, `afterRemove`, observers,
+  `onInit`, `onDestroy`) follow priority order (`before`/`onInit` highest to
+  lowest; `after`/`onDestroy` lowest to highest).
+
+This creates a nested transform pipeline. The built-in storage-transform
+priorities are:
 
 | Plugin      | Priority | Write order | Read order |
 | ----------- | -------: | ----------- | ---------- |
@@ -95,9 +106,11 @@ This creates a nested transform pipeline. The built-in priorities are:
 | Compression |        5 | after TTL   | before TTL |
 | Encryption  |        0 | last        | first      |
 
-The default order encrypts the final stored representation and compresses
-before encryption. If custom priorities make encryption run before compression,
-LocalSpace emits a warning because encrypted bytes rarely compress usefully.
+Custom plugin `priority` controls ordering relative to other custom plugins,
+not relative to built-in storage transforms. The default built-in order encrypts
+the final stored representation and compresses before encryption. If custom
+priorities make encryption run before compression, LocalSpace emits a warning
+because encrypted bytes rarely compress usefully.
 
 ## PluginContext
 
@@ -594,8 +607,10 @@ still read as `null`.
 By default a ciphertext is not tied to where it is stored, so a payload copied
 to another key or store still decrypts. Set `bindStorageKey: true` to
 authenticate each value against its database name, store name, and key as
-AES-GCM additional data; a moved payload then fails to decrypt. Values written
-before the option was enabled stay readable (and unbound) until rewritten.
+AES-GCM additional data; a moved payload then fails to decrypt while values
+written before the option was enabled stay readable (and unbound) until
+rewritten. For new stores or after migration is complete, set
+`bindStorageKey: 'strict'` to reject unbound ciphertexts without fallback.
 Bound values cannot be read by LocalSpace 3.0.0 or the 2.1.x rollback bridge,
 and the option cannot be combined with `algorithm.additionalData`.
 

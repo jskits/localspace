@@ -41,7 +41,10 @@ const cartStore = localspace.createInstance({
 // Cart operations
 class CartService {
   async addItem(productId: string, quantity: number) {
-    const cart = (await cartStore.getItem<Cart>('cart')) ?? { items: [] };
+    const cart = (await cartStore.getItem<Cart>('cart')) ?? {
+      items: [],
+      updatedAt: Date.now(),
+    };
     const existing = cart.items.find((i) => i.productId === productId);
 
     if (existing) {
@@ -66,7 +69,7 @@ class CartService {
   }
 
   async getCart(): Promise<Cart | null> {
-    return cartStore.getItem('cart');
+    return cartStore.getItem<Cart>('cart');
   }
 
   async clearCart() {
@@ -95,8 +98,11 @@ Encrypted storage for sensitive user data with key derivation:
 ```ts
 import localspace, { encryptionPlugin, ttlPlugin } from 'localspace';
 
-// Create secure credentials store
-async function createSecureStore(userPassword: string, userId: string) {
+// Create secure credentials store with a random per-installation salt (>= 16 bytes)
+async function createSecureStore(
+  userPassword: string,
+  installationSalt: ArrayBuffer
+) {
   const store = localspace.createInstance({
     name: 'secure-vault',
     storeName: 'credentials',
@@ -117,12 +123,13 @@ async function createSecureStore(userPassword: string, userId: string) {
         },
       }),
 
-      // Encrypt with password-derived key
+      // Encrypt with password-derived key and strict storage-key binding
       encryptionPlugin({
+        bindStorageKey: 'strict',
         keyDerivation: {
           passphrase: userPassword,
-          salt: `vault-salt-${userId}`, // User-specific salt
-          iterations: 200000, // High iteration count for security
+          salt: installationSalt, // Random per-installation salt (>= 16 bytes)
+          iterations: 600_000, // OWASP recommendation for PBKDF2-SHA-256
           hash: 'SHA-256',
           length: 256,
         },
@@ -139,8 +146,8 @@ async function createSecureStore(userPassword: string, userId: string) {
 class CredentialManager {
   private store: Awaited<ReturnType<typeof createSecureStore>> | null = null;
 
-  async initialize(password: string, userId: string) {
-    this.store = await createSecureStore(password, userId);
+  async initialize(password: string, installationSalt: ArrayBuffer) {
+    this.store = await createSecureStore(password, installationSalt);
   }
 
   async storeCredentials(credentials: {
@@ -163,11 +170,11 @@ class CredentialManager {
   }
 
   async getAccessToken(): Promise<string | null> {
-    return this.store?.getItem('session-token') ?? null;
+    return (await this.store?.getItem<string>('session-token')) ?? null;
   }
 
   async getApiKey(name: string): Promise<string | null> {
-    return this.store?.getItem(`api-key:${name}`) ?? null;
+    return (await this.store?.getItem<string>(`api-key:${name}`)) ?? null;
   }
 
   async logout() {

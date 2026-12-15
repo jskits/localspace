@@ -2,6 +2,9 @@
   "name": "localspace",
   "description": "A Promise-first storage toolkit for IndexedDB, localStorage, memory, and React Native AsyncStorage",
   "version": "3.0.1",
+  "engines": {
+    "node": ">=22"
+  },
   "packageManager": "pnpm@10.33.0",
   "type": "module",
   "author": "unadlib",

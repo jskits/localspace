@@ -56,6 +56,40 @@ async function main() {
   );
   assert.equal('setDeprecationWarnings' in cjsReactNative, false);
 
+  // Verify dual-bundle singleton sharing (CJS): installReactNativeAsyncStorageDriver,
+  // instanceof LocalSpaceError, and shared AsyncStorage adapter store registry.
+  await cjsReactNative.installReactNativeAsyncStorageDriver();
+  const cjsValues = new Map();
+  const cjsAdapter = {
+    getItem: async (key) => cjsValues.get(key) ?? null,
+    setItem: async (key, value) => {
+      cjsValues.set(key, value);
+    },
+    removeItem: async (key) => {
+      cjsValues.delete(key);
+    },
+    getAllKeys: async () => [...cjsValues.keys()],
+  };
+  const cjsInstalledRn = cjs.default.createInstance({
+    name: 'cjs-installed-rn',
+    storeName: 'named',
+    driver: cjs.default.REACTNATIVEASYNCSTORAGE,
+    reactNativeAsyncStorage: cjsAdapter,
+  });
+  await cjsInstalledRn.ready();
+  await cjsInstalledRn.setItem('k', 'v');
+  assert.equal(await cjsInstalledRn.getItem('k'), 'v');
+  await cjsInstalledRn.close();
+
+  await assert.rejects(
+    cjsReactNative.createReactNativeInstance(cjs.default, {
+      name: 'cjs-invalid-rn',
+      reactNativeAsyncStorage: {},
+    }),
+    (error) =>
+      error instanceof cjs.LocalSpaceError && error.code === 'INVALID_CONFIG'
+  );
+
   const originalRuntimeStorage = global.__LOCALSPACE_ASYNC_STORAGE__;
   const runtimeStorage = {
     getItem: async () => null,
@@ -117,6 +151,57 @@ async function main() {
   const esmReactNative = await import('localspace/react-native');
   assert.equal(typeof esmReactNative.createReactNativeInstance, 'function');
   assert.equal('setDeprecationWarnings' in esmReactNative, false);
+
+  // Verify dual-bundle singleton sharing (ESM): installReactNativeAsyncStorageDriver,
+  // instanceof LocalSpaceError, and shared AsyncStorage adapter store registry.
+  await esmReactNative.installReactNativeAsyncStorageDriver();
+  const esmValues = new Map();
+  const esmAdapter = {
+    getItem: async (key) => esmValues.get(key) ?? null,
+    setItem: async (key, value) => {
+      esmValues.set(key, value);
+    },
+    removeItem: async (key) => {
+      esmValues.delete(key);
+    },
+    getAllKeys: async () => [...esmValues.keys()],
+  };
+  const esmInstalledRn = esm.default.createInstance({
+    name: 'esm-installed-rn',
+    storeName: 'named',
+    driver: esm.default.REACTNATIVEASYNCSTORAGE,
+    reactNativeAsyncStorage: esmAdapter,
+  });
+  await esmInstalledRn.ready();
+  await esmInstalledRn.setItem('k', 'v');
+  assert.equal(await esmInstalledRn.getItem('k'), 'v');
+  const esmPeer = await esmReactNative.createReactNativeInstance(esm.default, {
+    name: 'esm-installed-rn',
+    storeName: 'named',
+    reactNativeAsyncStorage: esmAdapter,
+  });
+  const esmDefault = await esmReactNative.createReactNativeInstance(
+    esm.default,
+    {
+      name: 'esm-installed-rn',
+      reactNativeAsyncStorage: esmAdapter,
+    }
+  );
+  await esmPeer.dropInstance({ name: 'esm-installed-rn', storeName: 'named' });
+  await esmInstalledRn.setItem('after-drop', 'v2');
+  assert.deepEqual(await esmDefault.keys(), []);
+  await esmDefault.close();
+  await esmPeer.close();
+  await esmInstalledRn.close();
+
+  await assert.rejects(
+    esmReactNative.createReactNativeInstance(esm.default, {
+      name: 'esm-invalid-rn',
+      reactNativeAsyncStorage: {},
+    }),
+    (error) =>
+      error instanceof esm.LocalSpaceError && error.code === 'INVALID_CONFIG'
+  );
 }
 
 main().catch((error) => {

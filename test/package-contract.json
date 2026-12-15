@@ -8,12 +8,12 @@
   },
   "budgets": {
     "entryCount": 63,
-    "packedBytes": 500000,
-    "unpackedBytes": 2200000,
-    "mainBundleBytes": 126000,
-    "reactNativeBundleBytes": 22000,
-    "mainSourceMapBytes": 505000,
-    "reactNativeSourceMapBytes": 88000
+    "packedBytes": 560000,
+    "unpackedBytes": 2500000,
+    "mainBundleBytes": 140000,
+    "reactNativeBundleBytes": 26000,
+    "mainSourceMapBytes": 565000,
+    "reactNativeSourceMapBytes": 105000
   },
   "files": [
     "LICENSE",

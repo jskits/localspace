@@ -1,6 +1,6 @@
 import type {
   Driver,
-  DbInfo,
+  DbInfo as BaseDbInfo,
   LocalSpaceConfig,
   LocalSpaceInstance,
   BatchItems,
@@ -9,6 +9,11 @@ import type {
   TransactionMode,
   TransactionScope,
 } from '../types.js';
+
+type DbInfo = Omit<BaseDbInfo, 'db' | 'idbFactory'> & {
+  db?: IDBDatabase | null;
+  idbFactory?: IDBFactory | null;
+};
 import type { LocalSpaceErrorCode, LocalSpaceErrorDetails } from '../errors.js';
 import {
   createLocalSpaceError,
@@ -162,6 +167,7 @@ interface DbContext {
   db: IDBDatabase | null;
   dbReady: Promise<void> | null;
   deferredOperations: DeferredOperation[];
+  initTail: Promise<void>;
 }
 
 interface DeferredOperation {
@@ -399,10 +405,25 @@ function decodeBlob(encodedBlob: {
   return createBlob([buffer], { type: encodedBlob.type });
 }
 
-function isEncodedBlob(value?: {
-  __local_forage_encoded_blob?: boolean;
-}): boolean {
-  return !!value?.__local_forage_encoded_blob;
+function isEncodedBlob(value: unknown): value is {
+  __local_forage_encoded_blob: true;
+  data: string;
+  type: string;
+} {
+  if (!value || typeof value !== 'object') {
+    return false;
+  }
+  const candidate = value as Record<string, unknown>;
+  return (
+    Object.prototype.hasOwnProperty.call(
+      candidate,
+      '__local_forage_encoded_blob'
+    ) &&
+    candidate.__local_forage_encoded_blob === true &&
+    typeof candidate.data === 'string' &&
+    typeof candidate.type === 'string' &&
+    Object.keys(candidate).length === 3
+  );
 }
 
 function createDbContext(): DbContext {
@@ -411,6 +432,7 @@ function createDbContext(): DbContext {
     db: null,
     dbReady: null,
     deferredOperations: [],
+    initTail: Promise.resolve(),
   };
 }
 
@@ -494,7 +516,10 @@ function deferReadiness(dbInfo: DbInfo): void {
   if (!dbContext.dbReady) {
     dbContext.dbReady = deferredOperation.promise;
   } else {
-    dbContext.dbReady = dbContext.dbReady.then(() => deferredOperation.promise);
+    dbContext.dbReady = dbContext.dbReady.then(
+      () => deferredOperation.promise,
+      () => deferredOperation.promise
+    );
   }
 }
 
@@ -505,6 +530,9 @@ function advanceReadiness(dbInfo: DbInfo): Promise<void> | undefined {
 
   if (deferredOperation) {
     deferredOperation.resolve();
+    if (dbContext.deferredOperations.length === 0) {
+      dbContext.dbReady = null;
+    }
     return deferredOperation.promise;
   }
 
@@ -520,11 +548,35 @@ function rejectReadiness(
   const deferredOperation = dbContext.deferredOperations.pop();
 
   if (deferredOperation) {
+    // Prevent unhandled rejection if no caller is awaiting dbReady.
+    deferredOperation.promise.catch(() => undefined);
+    dbContext.dbReady?.catch(() => undefined);
     deferredOperation.reject(err);
+    if (dbContext.deferredOperations.length === 0) {
+      dbContext.dbReady = null;
+    }
     return deferredOperation.promise;
   }
 
   return undefined;
+}
+
+function attachVersionChangeHandler(db: IDBDatabase, dbInfo: DbInfo): void {
+  db.onversionchange = (e: IDBVersionChangeEvent) => {
+    (e.target as IDBDatabase).close();
+    const contextKey = getDbContextKey(dbInfo);
+    const dbContext = dbContexts[contextKey];
+    if (dbContext) {
+      if (dbContext.db === db) {
+        dbContext.db = null;
+      }
+      for (const forage of dbContext.forages) {
+        if (forage._dbInfo && forage._dbInfo.db === db) {
+          forage._dbInfo.db = null;
+        }
+      }
+    }
+  };
 }
 
 function getConnection(
@@ -544,9 +596,11 @@ function getConnection(
     const contextKey = getDbContextKey(dbInfo);
     dbContexts[contextKey] = dbContexts[contextKey] || createDbContext();
 
+    let deferredByThisCall = false;
     if (dbInfo.db) {
       if (upgradeNeeded) {
         deferReadiness(dbInfo);
+        deferredByThisCall = true;
         dbInfo.db.close();
       } else {
         return resolve(dbInfo.db);
@@ -560,43 +614,33 @@ function getConnection(
     if (upgradeNeeded) {
       openreq.onupgradeneeded = (e: IDBVersionChangeEvent) => {
         const db = (e.target as IDBOpenDBRequest).result;
-        try {
+        if (!db.objectStoreNames.contains(dbInfo.storeName!)) {
           db.createObjectStore(dbInfo.storeName!);
-          if (e.oldVersion <= 1) {
-            db.createObjectStore(DETECT_BLOB_SUPPORT_STORE);
-          }
-        } catch (ex: any) {
-          if (ex.name === 'ConstraintError') {
-            console.warn(
-              `The database "${dbInfo.name}" has been upgraded from version ${e.oldVersion} to version ${e.newVersion}, but the storage "${dbInfo.storeName}" already exists.`
-            );
-          } else {
-            throw ex;
-          }
+        }
+        if (!db.objectStoreNames.contains(DETECT_BLOB_SUPPORT_STORE)) {
+          db.createObjectStore(DETECT_BLOB_SUPPORT_STORE);
         }
       };
     }
 
     openreq.onerror = (e: Event) => {
       e.preventDefault();
-      reject((e.target as IDBOpenDBRequest).error);
+      const err =
+        (e.target as IDBOpenDBRequest).error ||
+        new Error('Failed to open IndexedDB');
+      if (deferredByThisCall) {
+        rejectReadiness(dbInfo, err);
+      }
+      reject(err);
     };
 
     openreq.onsuccess = () => {
       const db = openreq.result;
-      db.onversionchange = (e: IDBVersionChangeEvent) => {
-        (e.target as IDBDatabase).close();
-        const contextKey = getDbContextKey(dbInfo);
-        const dbContext = dbContexts[contextKey];
-        if (dbContext) {
-          dbContext.db = null;
-          for (const forage of dbContext.forages) {
-            forage._dbInfo.db = null;
-          }
-        }
-      };
+      attachVersionChangeHandler(db, dbInfo);
       resolve(db);
-      advanceReadiness(dbInfo);
+      if (deferredByThisCall) {
+        advanceReadiness(dbInfo);
+      }
     };
   });
 }
@@ -655,25 +699,9 @@ function createTransaction(
         err.name === 'InvalidStateError' ||
         err.name === 'NotFoundError')
     ) {
-      Promise.resolve()
+      tryReconnect(dbInfo)
         .then(() => {
-          if (
-            !dbInfo.db ||
-            (err.name === 'NotFoundError' &&
-              !dbInfo.db.objectStoreNames.contains(dbInfo.storeName!) &&
-              dbInfo.version! <= dbInfo.db.version)
-          ) {
-            if (dbInfo.db) {
-              dbInfo.version = dbInfo.db.version + 1;
-            }
-            return getConnection(dbInfo, true);
-          }
-          return undefined;
-        })
-        .then(() => {
-          return tryReconnect(dbInfo).then(() => {
-            createTransaction(dbInfo, mode, callback, retries - 1);
-          });
+          createTransaction(dbInfo, mode, callback, retries - 1);
         })
         .catch(callback);
       return;
@@ -700,9 +728,16 @@ function tryReconnect(dbInfo: DbInfo): Promise<void> {
   const forages = dbContext.forages;
 
   for (const forage of forages) {
-    if (forage._dbInfo.db) {
+    if (forage._dbInfo?.db) {
       forage._dbInfo.db.close();
       forage._dbInfo.db = null;
+    }
+  }
+  if (dbContext.db) {
+    try {
+      dbContext.db.close();
+    } catch {
+      // Best-effort close before reconnect.
     }
   }
   dbInfo.db = null;
@@ -718,9 +753,14 @@ function tryReconnect(dbInfo: DbInfo): Promise<void> {
     })
     .then((db) => {
       dbInfo.db = dbContext.db = db;
+      dbInfo.version = db.version;
       for (const forage of forages) {
-        forage._dbInfo.db = db;
+        if (forage._dbInfo) {
+          forage._dbInfo.db = db;
+          forage._dbInfo.version = db.version;
+        }
       }
+      advanceReadiness(dbInfo);
     })
     .catch((err) => {
       rejectReadiness(dbInfo, err);
@@ -766,40 +806,37 @@ async function _initStorage(
     self.ready = fullyReady;
   }
 
-  const initPromises: Promise<void>[] = [];
+  // Serialize concurrent _initStorage() calls sharing the same dbContext
+  // without invoking lifecycle-guarded ready() methods across instances.
+  const previousInit = dbContext.initTail;
+  let releaseInit!: () => void;
+  dbContext.initTail = new Promise<void>((resolve) => {
+    releaseInit = resolve;
+  });
 
-  function ignoreErrors() {
-    return Promise.resolve();
-  }
+  try {
+    await previousInit;
 
-  for (const forage of dbContext.forages) {
-    if (forage !== self) {
-      const initReady = (forage._initReady ?? forage.ready).bind(forage);
-      initPromises.push(initReady().catch(ignoreErrors));
+    dbInfo.db = dbContext.db;
+    const db = await getConnection(dbInfo, false);
+    dbInfo.db = db;
+
+    const defaultVersion = self._defaultConfig.version ?? 1;
+    if (isUpgradeNeeded(dbInfo, defaultVersion)) {
+      const upgradedDb = await getConnection(dbInfo, true);
+      dbInfo.db = dbContext.db = upgradedDb;
+    } else {
+      dbInfo.db = dbContext.db = db;
     }
-  }
 
-  const forages = dbContext.forages.slice(0);
-
-  await Promise.all(initPromises);
-
-  dbInfo.db = dbContext.db;
-  const db = await getConnection(dbInfo, false);
-  dbInfo.db = db;
-
-  const defaultVersion = self._defaultConfig.version ?? 1;
-  if (isUpgradeNeeded(dbInfo, defaultVersion)) {
-    const upgradedDb = await getConnection(dbInfo, true);
-    dbInfo.db = dbContext.db = upgradedDb;
-  } else {
-    dbInfo.db = dbContext.db = db;
-  }
-
-  for (const forage of forages) {
-    if (forage !== self) {
-      forage._dbInfo.db = dbInfo.db;
-      forage._dbInfo.version = dbInfo.version;
+    for (const forage of dbContext.forages) {
+      if (forage !== self && forage._dbInfo) {
+        forage._dbInfo.db = dbInfo.db;
+        forage._dbInfo.version = dbInfo.version;
+      }
     }
+  } finally {
+    releaseInit();
   }
 }
 
@@ -1295,7 +1332,7 @@ async function setItem<T>(
     let dbInfo: DbInfo;
     try {
       dbInfo = self._dbInfo;
-      if (!dbInfo || !dbInfo.db) {
+      if (!dbInfo || !dbInfo.db || getDbContext(dbInfo)?.dbReady) {
         await self.ready();
         dbInfo = self._dbInfo;
       }
@@ -1352,7 +1389,7 @@ function removeItem(this: IndexedDBDriverContext, key: string): Promise<void> {
   const promise = new Promise<void>((resolve, reject) => {
     (async () => {
       let dbInfo = self._dbInfo;
-      if (!dbInfo || !dbInfo.db) {
+      if (!dbInfo || !dbInfo.db || getDbContext(dbInfo)?.dbReady) {
         await self.ready();
         dbInfo = self._dbInfo;
       }
@@ -2195,9 +2232,12 @@ function dropInstance(
     targetName === currentConfig.name && currentDb !== null;
   const contextKey = getDbContextKey(dropDbInfo);
 
+  const existingContextDb = dbContexts[contextKey]?.db ?? null;
   let dbPromise: Promise<IDBDatabase>;
   if (shouldReuseCurrentDb && currentDb) {
     dbPromise = Promise.resolve(currentDb);
+  } else if (existingContextDb) {
+    dbPromise = Promise.resolve(existingContextDb);
   } else {
     dbPromise = getConnection(dropDbInfo, false).then((db) => {
       const dbContext = dbContexts[contextKey];
@@ -2205,7 +2245,9 @@ function dropInstance(
         const forages = dbContext.forages;
         dbContext.db = db;
         for (const forage of forages) {
-          forage._dbInfo.db = db;
+          if (forage._dbInfo) {
+            forage._dbInfo.db = db;
+          }
         }
       }
       return db;
@@ -2269,6 +2311,7 @@ function dropInstance(
         .catch((err) => {
           if (dbContext) {
             rejectReadiness(dropDbInfo, err);
+            disposeDbContextIfUnused(dropDbInfo, dbContext);
           }
           throw err;
         });
@@ -2277,7 +2320,10 @@ function dropInstance(
     // Case 2: Drop specific object store
     promise = dbPromise.then(async (db) => {
       if (!db.objectStoreNames.contains(effectiveOptions.storeName!)) {
-        // Store doesn't exist, nothing to do
+        const dbContext = dbContexts[contextKey];
+        if (!shouldReuseCurrentDb && dbContext) {
+          disposeDbContextIfUnused(dropDbInfo, dbContext);
+        }
         return;
       }
 
@@ -2291,8 +2337,10 @@ function dropInstance(
       // Close all connections
       db.close();
       for (const forage of forages) {
-        forage._dbInfo.db = null;
-        forage._dbInfo.version = newVersion;
+        if (forage._dbInfo) {
+          forage._dbInfo.db = null;
+          forage._dbInfo.version = newVersion;
+        }
       }
 
       // Delete the object store by upgrading the database
@@ -2333,17 +2381,25 @@ function dropInstance(
 
       return dropObjectPromise
         .then((db) => {
+          attachVersionChangeHandler(db, dropDbInfo);
           if (dbContext) {
             dbContext.db = db;
             for (const forage of forages) {
-              forage._dbInfo.db = db;
-              advanceReadiness(forage._dbInfo);
+              if (forage._dbInfo) {
+                forage._dbInfo.db = db;
+                forage._dbInfo.version = db.version;
+              }
             }
+            advanceReadiness(dropDbInfo);
+            disposeDbContextIfUnused(dropDbInfo, dbContext);
+          } else {
+            db.close();
           }
         })
         .catch((err) => {
           if (dbContext) {
             rejectReadiness(dropDbInfo, err);
+            disposeDbContextIfUnused(dropDbInfo, dbContext);
           }
           throw err;
         });

@@ -366,6 +366,44 @@ function removeItems(
   return promise;
 }
 
+const isLocalStorageQuotaError = (error: unknown): boolean => {
+  if (!error || typeof error !== 'object') {
+    return false;
+  }
+  const candidate = error as { name?: unknown; code?: unknown };
+  return (
+    candidate.name === 'QuotaExceededError' ||
+    candidate.name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
+    candidate.code === 22 ||
+    candidate.code === 1014
+  );
+};
+
+const rollbackLocalStorageWrites = (
+  keyPrefix: string,
+  originals: Map<string, string | null>
+): void => {
+  // Remove newly added keys first to free quota before restoring overwritten values.
+  for (const [key, prev] of originals.entries()) {
+    if (prev === null) {
+      try {
+        localStorage.removeItem(keyPrefix + key);
+      } catch {
+        // Best-effort rollback so the original write error is preserved.
+      }
+    }
+  }
+  for (const [key, prev] of originals.entries()) {
+    if (prev !== null) {
+      try {
+        localStorage.setItem(keyPrefix + key, prev);
+      } catch {
+        // Best-effort rollback so the original write error is preserved.
+      }
+    }
+  }
+};
+
 async function setItem<T>(
   this: LocalStorageDriverContext,
   key: string,
@@ -387,17 +425,20 @@ async function setItem<T>(
         );
         return normalizedValue;
       } catch (error: unknown) {
-        if (
-          error instanceof Error &&
-          (error.name === 'QuotaExceededError' ||
-            error.name === 'NS_ERROR_DOM_QUOTA_REACHED')
-        ) {
-          throw toLocalSpaceError(
-            error,
-            'QUOTA_EXCEEDED',
-            error.message || 'Storage quota exceeded',
-            { driver: DRIVER_NAME, operation: 'setItem', key: normalizedKey }
-          );
+        if (isLocalStorageQuotaError(error)) {
+          const message =
+            error &&
+            typeof error === 'object' &&
+            'message' in error &&
+            typeof (error as { message?: unknown }).message === 'string' &&
+            (error as { message: string }).message
+              ? (error as { message: string }).message
+              : 'Storage quota exceeded';
+          throw toLocalSpaceError(error, 'QUOTA_EXCEEDED', message, {
+            driver: DRIVER_NAME,
+            operation: 'setItem',
+            key: normalizedKey,
+          });
         }
         throw toLocalSpaceError(
           error,
@@ -426,19 +467,34 @@ function setItems<T>(
       const dbInfo = this._dbInfo;
       const stored: BatchResponse<T> = [];
       const batchSize = dbInfo.maxBatchSize ?? normalized.length;
-      const originals = new Map<string, string | null>();
-      if (normalized.length > 0) {
-        registerStore(dbInfo);
+      if (normalized.length === 0) {
+        return stored;
       }
 
-      for (const batch of chunkArray(normalized, batchSize)) {
-        for (const entry of batch) {
-          const normalizedValue = (
-            entry.value === undefined ? null : entry.value
-          ) as T;
-          const serializedValue =
-            await dbInfo.serializer.serialize(normalizedValue);
+      // Serialize all entries before writing so serialization errors leave
+      // storage untouched and localStorage mutations run synchronously.
+      const serializedEntries: Array<{
+        key: string;
+        value: T;
+        serialized: string;
+      }> = [];
+      for (const entry of normalized) {
+        const normalizedValue = (
+          entry.value === undefined ? null : entry.value
+        ) as T;
+        const serialized = await dbInfo.serializer.serialize(normalizedValue);
+        serializedEntries.push({
+          key: entry.key,
+          value: normalizedValue,
+          serialized,
+        });
+      }
 
+      const originals = new Map<string, string | null>();
+      registerStore(dbInfo);
+
+      for (const batch of chunkArray(serializedEntries, batchSize)) {
+        for (const entry of batch) {
           if (!originals.has(entry.key)) {
             originals.set(
               entry.key,
@@ -447,30 +503,28 @@ function setItems<T>(
           }
 
           try {
-            localStorage.setItem(dbInfo.keyPrefix + entry.key, serializedValue);
-            stored.push({ key: entry.key, value: normalizedValue });
+            localStorage.setItem(
+              dbInfo.keyPrefix + entry.key,
+              entry.serialized
+            );
+            stored.push({ key: entry.key, value: entry.value });
           } catch (error: unknown) {
-            // Roll back keys written in this invocation
-            for (const [key, prev] of originals.entries()) {
-              const fullKey = dbInfo.keyPrefix + key;
-              if (prev === null) {
-                localStorage.removeItem(fullKey);
-              } else {
-                localStorage.setItem(fullKey, prev);
-              }
-            }
+            rollbackLocalStorageWrites(dbInfo.keyPrefix, originals);
 
-            if (
-              error instanceof Error &&
-              (error.name === 'QuotaExceededError' ||
-                error.name === 'NS_ERROR_DOM_QUOTA_REACHED')
-            ) {
-              throw toLocalSpaceError(
-                error,
-                'QUOTA_EXCEEDED',
-                error.message || 'Storage quota exceeded',
-                { driver: DRIVER_NAME, operation: 'setItems', key: entry.key }
-              );
+            if (isLocalStorageQuotaError(error)) {
+              const message =
+                error &&
+                typeof error === 'object' &&
+                'message' in error &&
+                typeof (error as { message?: unknown }).message === 'string' &&
+                (error as { message: string }).message
+                  ? (error as { message: string }).message
+                  : 'Storage quota exceeded';
+              throw toLocalSpaceError(error, 'QUOTA_EXCEEDED', message, {
+                driver: DRIVER_NAME,
+                operation: 'setItems',
+                key: entry.key,
+              });
             }
             throw toLocalSpaceError(
               error,
@@ -533,7 +587,9 @@ function dropInstance(
   if (!effectiveOptions.name) {
     const currentConfig = this._config;
     effectiveOptions.name = currentConfig.name;
-    effectiveOptions.storeName = currentConfig.storeName;
+    if (!effectiveOptions.storeName) {
+      effectiveOptions.storeName = currentConfig.storeName;
+    }
   }
 
   const promise = !effectiveOptions.name

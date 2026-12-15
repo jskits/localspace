@@ -10,9 +10,13 @@ import {
 
 const BASE_CHARS =
   'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+const BASE64_LOOKUP = new Uint8Array(128).fill(255);
+for (let i = 0; i < BASE_CHARS.length; i++) {
+  BASE64_LOOKUP[BASE_CHARS.charCodeAt(i)] = i;
+}
 
 const BLOB_TYPE_PREFIX = '~~local_forage_type~';
-const BLOB_TYPE_PREFIX_REGEX = /^~~local_forage_type~([^~]+)~/;
+const BLOB_TYPE_PREFIX_REGEX = /^~~local_forage_type~([^~]*)~/;
 
 const SERIALIZED_MARKER = '__lfsc__:';
 const SERIALIZED_MARKER_LENGTH = SERIALIZED_MARKER.length;
@@ -39,46 +43,99 @@ const TYPE_SERIALIZED_MARKER_LENGTH =
   SERIALIZED_MARKER_LENGTH + TYPE_ARRAYBUFFER.length;
 
 const getGlobalScope = (): typeof globalThis => {
-  // source: https://github.com/Raynos/global/blob/master/window.js
-  let win: typeof globalThis;
-  if (typeof window !== 'undefined') {
-    win = window;
-  } else if (typeof global !== 'undefined') {
-    win = global;
-  } else if (typeof self !== 'undefined') {
-    win = self;
-  } else {
-    win = {} as typeof globalThis;
+  if (typeof globalThis !== 'undefined') {
+    return globalThis;
   }
-  return win;
+  if (typeof window !== 'undefined') {
+    return window;
+  }
+  if (typeof global !== 'undefined') {
+    return global;
+  }
+  if (typeof self !== 'undefined') {
+    return self;
+  }
+  return {} as typeof globalThis;
 };
+
+export function isCanonicalBase64(value: string): boolean {
+  const len = value.length;
+  if (len % 4 !== 0) {
+    return false;
+  }
+  if (len === 0) {
+    return true;
+  }
+  let padding = 0;
+  if (value.charCodeAt(len - 1) === 61 /* '=' */) {
+    padding = 1;
+    if (value.charCodeAt(len - 2) === 61 /* '=' */) {
+      padding = 2;
+    }
+  }
+  const dataEnd = len - padding;
+  for (let i = 0; i < dataEnd; i++) {
+    const code = value.charCodeAt(i);
+    if (code >= 128 || BASE64_LOOKUP[code] === 255) {
+      return false;
+    }
+  }
+  if (padding === 2) {
+    const c2 = BASE64_LOOKUP[value.charCodeAt(len - 3)];
+    if ((c2 & 0x0f) !== 0) {
+      return false;
+    }
+  } else if (padding === 1) {
+    const c3 = BASE64_LOOKUP[value.charCodeAt(len - 2)];
+    if ((c3 & 0x03) !== 0) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function decodeBase64Char(str: string, index: number): number {
+  if (index >= str.length) return 0;
+  const code = str.charCodeAt(index);
+  if (code >= 128) return 0;
+  const value = BASE64_LOOKUP[code];
+  return value === 255 ? 0 : value;
+}
 
 function stringToBuffer(serializedString: string): ArrayBuffer {
   const scope = getGlobalScope();
-  const bufferLength = serializedString.length * 0.75;
   const len = serializedString.length;
-  let p = 0;
-
-  let actualLength = bufferLength;
-  if (serializedString[serializedString.length - 1] === '=') {
+  if (len === 0) {
+    return new scope.ArrayBuffer(0);
+  }
+  let actualLength = Math.floor(len * 0.75);
+  if (serializedString[len - 1] === '=') {
     actualLength--;
-    if (serializedString[serializedString.length - 2] === '=') {
+    if (len >= 2 && serializedString[len - 2] === '=') {
       actualLength--;
     }
+  }
+  if (actualLength < 0) {
+    actualLength = 0;
   }
 
   const buffer = new scope.ArrayBuffer(actualLength);
   const bytes = new scope.Uint8Array(buffer);
+  let p = 0;
 
-  for (let i = 0; i < len; i += 4) {
-    const encoded1 = BASE_CHARS.indexOf(serializedString[i]);
-    const encoded2 = BASE_CHARS.indexOf(serializedString[i + 1]);
-    const encoded3 = BASE_CHARS.indexOf(serializedString[i + 2]);
-    const encoded4 = BASE_CHARS.indexOf(serializedString[i + 3]);
+  for (let i = 0; i < len && p < actualLength; i += 4) {
+    const encoded1 = decodeBase64Char(serializedString, i);
+    const encoded2 = decodeBase64Char(serializedString, i + 1);
+    const encoded3 = decodeBase64Char(serializedString, i + 2);
+    const encoded4 = decodeBase64Char(serializedString, i + 3);
 
     bytes[p++] = (encoded1 << 2) | (encoded2 >> 4);
-    bytes[p++] = ((encoded2 & 15) << 4) | (encoded3 >> 2);
-    bytes[p++] = ((encoded3 & 3) << 6) | (encoded4 & 63);
+    if (p < actualLength) {
+      bytes[p++] = ((encoded2 & 15) << 4) | (encoded3 >> 2);
+    }
+    if (p < actualLength) {
+      bytes[p++] = ((encoded3 & 3) << 6) | (encoded4 & 63);
+    }
   }
   return buffer;
 }
@@ -86,20 +143,34 @@ function stringToBuffer(serializedString: string): ArrayBuffer {
 function bufferToString(buffer: ArrayBuffer): string {
   const scope = getGlobalScope();
   const bytes = new scope.Uint8Array(buffer);
-  let base64String = '';
-
-  for (let i = 0; i < bytes.length; i += 3) {
-    base64String += BASE_CHARS[bytes[i] >> 2];
-    base64String += BASE_CHARS[((bytes[i] & 3) << 4) | (bytes[i + 1] >> 4)];
-    base64String +=
-      BASE_CHARS[((bytes[i + 1] & 15) << 2) | (bytes[i + 2] >> 6)];
-    base64String += BASE_CHARS[bytes[i + 2] & 63];
+  const len = bytes.length;
+  if (len === 0) {
+    return '';
   }
 
-  if (bytes.length % 3 === 2) {
-    base64String = base64String.substring(0, base64String.length - 1) + '=';
-  } else if (bytes.length % 3 === 1) {
-    base64String = base64String.substring(0, base64String.length - 2) + '==';
+  const chunks: string[] = [];
+  const chunkSize = 3072; // multiple of 3
+  for (let start = 0; start < len; start += chunkSize) {
+    const end = Math.min(start + chunkSize, len);
+    let part = '';
+    for (let i = start; i < end; i += 3) {
+      const b0 = bytes[i];
+      const b1 = i + 1 < len ? bytes[i + 1] : 0;
+      const b2 = i + 2 < len ? bytes[i + 2] : 0;
+      part +=
+        BASE_CHARS[b0 >> 2] +
+        BASE_CHARS[((b0 & 3) << 4) | (b1 >> 4)] +
+        BASE_CHARS[((b1 & 15) << 2) | (b2 >> 6)] +
+        BASE_CHARS[b2 & 63];
+    }
+    chunks.push(part);
+  }
+
+  let base64String = chunks.join('');
+  if (len % 3 === 2) {
+    base64String = base64String.slice(0, -1) + '=';
+  } else if (len % 3 === 1) {
+    base64String = base64String.slice(0, -2) + '==';
   }
 
   return base64String;
@@ -179,6 +250,14 @@ const encodePortableNode = (
       return ['a', items];
     }
 
+    const prototype = Object.getPrototypeOf(value);
+    if (
+      prototype !== Object.prototype &&
+      (prototype === null || Object.getPrototypeOf(prototype) !== null)
+    ) {
+      return undefined;
+    }
+
     const entries: Array<[string, PortableNode]> = [];
     for (const key of Object.keys(value)) {
       const descriptor = Object.getOwnPropertyDescriptor(value, key);
@@ -255,14 +334,14 @@ const decodePortableBinary = (type: string, data: string): unknown => {
       { operation: 'deserialize', type }
     );
   }
-  const buffer = stringToBuffer(data);
-  if (bufferToString(buffer) !== data) {
+  if (!isCanonicalBase64(data)) {
     throw createLocalSpaceError(
       'DESERIALIZATION_FAILED',
       'Nested binary data is not canonical base64.',
       { operation: 'deserialize', type }
     );
   }
+  const buffer = stringToBuffer(data);
 
   return decodeBinaryBuffer(type, buffer);
 };

@@ -62,6 +62,12 @@ export function createBlob(
   parts: BlobPart[],
   properties?: BlobPropertyBag
 ): Blob {
+  if (typeof Blob === 'undefined') {
+    throw createLocalSpaceError(
+      'BLOB_UNSUPPORTED',
+      'Blob constructor not supported'
+    );
+  }
   try {
     return new Blob(parts, properties);
   } catch (error: unknown) {
@@ -85,9 +91,12 @@ export function normalizeBatchEntries<T>(
     return items.map(({ key, value }) => ({ key: normalizeKey(key), value }));
   }
 
-  if (items instanceof Map) {
+  if (
+    items instanceof Map ||
+    Object.prototype.toString.call(items) === '[object Map]'
+  ) {
     const normalized: KeyValuePair<T>[] = [];
-    items.forEach((value, key) => {
+    (items as Map<string, T>).forEach((value, key) => {
       normalized.push({ key: normalizeKey(key), value });
     });
     return normalized;
@@ -104,7 +113,10 @@ export function normalizeBatchEntries<T>(
  * Split an array into chunks respecting the provided size.
  */
 export function chunkArray<T>(items: T[], size: number): T[][] {
-  if (size <= 0 || size >= items.length) {
+  if (items.length === 0) {
+    return [];
+  }
+  if (!Number.isFinite(size) || size <= 0 || size >= items.length) {
     return [items];
   }
 

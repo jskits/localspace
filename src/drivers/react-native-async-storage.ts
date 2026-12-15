@@ -154,7 +154,7 @@ async function writeRegisteredStores(
   asyncStorage: ReactNativeAsyncStorage,
   name: string,
   stores: string[]
-): Promise<void> {
+): Promise<boolean> {
   try {
     const registryKey = getStoreRegistryKey(name);
     if (stores.length === 0) {
@@ -162,8 +162,10 @@ async function writeRegisteredStores(
     } else {
       await asyncStorage.setItem(registryKey, JSON.stringify(stores));
     }
+    return true;
   } catch {
     // The registry is best-effort; storage failures must not block data access.
+    return false;
   }
 }
 
@@ -236,13 +238,18 @@ async function registerStore(
       dbInfo.asyncStorage,
       dbInfo.name!
     );
-    if (!stores.includes(storeName)) {
-      await writeRegisteredStores(dbInfo.asyncStorage, dbInfo.name!, [
-        ...stores,
-        storeName,
-      ]);
+    if (stores.includes(storeName)) {
+      cache.add(cacheKey);
+      return;
     }
-    cache.add(cacheKey);
+    const persisted = await writeRegisteredStores(
+      dbInfo.asyncStorage,
+      dbInfo.name!,
+      [...stores, storeName]
+    );
+    if (persisted) {
+      cache.add(cacheKey);
+    }
   });
 }
 
@@ -297,12 +304,20 @@ async function removeStoredKeys(
 }
 
 function isQuotaExceeded(error: unknown): boolean {
-  if (!(error instanceof Error)) {
+  if (!error || typeof error !== 'object') {
     return false;
   }
 
-  const code = `${error.name} ${error.message}`.toLowerCase();
-  return code.indexOf('quota') !== -1;
+  const candidate = error as { name?: unknown; message?: unknown; code?: unknown };
+  const text = `${String(candidate.name ?? '')} ${String(candidate.message ?? '')}`.toLowerCase();
+  return (
+    text.includes('quota') ||
+    text.includes('sqlite_full') ||
+    text.includes('database or disk is full') ||
+    text.includes('no space left on device') ||
+    candidate.code === 22 ||
+    candidate.code === 1014
+  );
 }
 
 async function _initStorage(
@@ -546,9 +561,10 @@ function setItems<T>(
         serializedPairs.push([dbInfo.keyPrefix + entry.key, serializedValue]);
         stored.push({ key: entry.key, value: normalizedValue });
       }
-      if (serializedPairs.length > 0) {
-        await registerStore(dbInfo);
+      if (serializedPairs.length === 0) {
+        return stored;
       }
+      await registerStore(dbInfo);
 
       try {
         if (typeof dbInfo.asyncStorage.multiSet === 'function') {
@@ -599,6 +615,10 @@ function getItems<T>(
       const results: BatchResponse<T> = [];
       const batchSize = dbInfo.maxBatchSize ?? normalizedKeys.length;
 
+      if (normalizedKeys.length === 0) {
+        return results;
+      }
+
       if (typeof dbInfo.asyncStorage.multiGet === 'function') {
         for (const batch of chunkArray(normalizedKeys, batchSize)) {
           const fullBatch = batch.map((key) => dbInfo.keyPrefix + key);
@@ -646,7 +666,9 @@ function dropInstance(
   if (!effectiveOptions.name) {
     const currentConfig = this._config;
     effectiveOptions.name = currentConfig.name;
-    effectiveOptions.storeName = currentConfig.storeName;
+    if (!effectiveOptions.storeName) {
+      effectiveOptions.storeName = currentConfig.storeName;
+    }
   }
 
   const promise = !effectiveOptions.name

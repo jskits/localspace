@@ -133,11 +133,25 @@ export const isBlobValue = (value: unknown): value is Blob =>
 export const readBlobValue = async (
   value: Blob
 ): Promise<{ type: string; buffer: ArrayBuffer }> => {
-  if (!blobType || !blobArrayBuffer) {
-    throw new TypeError('Blob arrayBuffer() is not supported in this runtime.');
+  if (!blobType) {
+    throw new TypeError('Blob is not supported in this runtime.');
   }
-  return {
-    type: blobType.call(value) as string,
-    buffer: await blobArrayBuffer.call(value),
-  };
+  const type = blobType.call(value) as string;
+  if (blobArrayBuffer) {
+    return {
+      type,
+      buffer: await blobArrayBuffer.call(value),
+    };
+  }
+  if (typeof FileReader !== 'undefined') {
+    const buffer = await new Promise<ArrayBuffer>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () =>
+        reject(reader.error ?? new Error('Failed to read Blob as ArrayBuffer.'));
+      reader.onload = () => resolve(reader.result as ArrayBuffer);
+      reader.readAsArrayBuffer(value);
+    });
+    return { type, buffer };
+  }
+  throw new TypeError('Blob arrayBuffer() is not supported in this runtime.');
 };

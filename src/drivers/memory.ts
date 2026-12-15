@@ -38,11 +38,29 @@ type MemoryDriverContext = LocalSpaceInstance &
   };
 
 const DRIVER_NAME = 'memoryStorageWrapper';
-const memoryDatabases: Record<string, Record<string, MemoryStore>> = {};
+const memoryDatabases = new Map<string, Map<string, MemoryStore>>();
 type MemoryStoreScheduler = {
   tail: Promise<void>;
 };
 const memoryStoreSchedulers = new WeakMap<MemoryStore, MemoryStoreScheduler>();
+const memoryStoreRefCounts = new WeakMap<MemoryStore, number>();
+
+const pruneStoreIfUnused = (name: string, storeName: string): void => {
+  const database = memoryDatabases.get(name);
+  if (!database) {
+    return;
+  }
+  const store = database.get(storeName);
+  if (!store) {
+    return;
+  }
+  if (store.size === 0 && (memoryStoreRefCounts.get(store) ?? 0) <= 0) {
+    database.delete(storeName);
+    if (database.size === 0) {
+      memoryDatabases.delete(name);
+    }
+  }
+};
 
 const getStoreScheduler = (store: MemoryStore): MemoryStoreScheduler => {
   const existing = memoryStoreSchedulers.get(store);
@@ -108,10 +126,17 @@ function requireStoreName(config: LocalSpaceConfig): string {
 }
 
 function getStore(name: string, storeName: string): MemoryStore {
-  memoryDatabases[name] = memoryDatabases[name] || {};
-  memoryDatabases[name][storeName] =
-    memoryDatabases[name][storeName] || new Map();
-  return memoryDatabases[name][storeName];
+  let database = memoryDatabases.get(name);
+  if (!database) {
+    database = new Map();
+    memoryDatabases.set(name, database);
+  }
+  let store = database.get(storeName);
+  if (!store) {
+    store = new Map();
+    database.set(storeName, store);
+  }
+  return store;
 }
 
 async function cloneValue<T>(value: T): Promise<T> {
@@ -138,14 +163,30 @@ async function _initStorage(
 ): Promise<void> {
   const name = requireName(config);
   const storeName = requireStoreName(config);
+  const store = getStore(name, storeName);
+  memoryStoreRefCounts.set(store, (memoryStoreRefCounts.get(store) ?? 0) + 1);
 
   this._dbInfo = {
     ...config,
     name,
     storeName,
     serializer,
-    store: getStore(name, storeName),
+    store,
   };
+}
+
+async function _closeStorage(this: MemoryDriverContext): Promise<void> {
+  const dbInfo = this._dbInfo;
+  if (!dbInfo?.store) {
+    return;
+  }
+  const nextCount = Math.max(0, (memoryStoreRefCounts.get(dbInfo.store) ?? 0) - 1);
+  if (nextCount === 0) {
+    memoryStoreRefCounts.delete(dbInfo.store);
+    pruneStoreIfUnused(dbInfo.name, dbInfo.storeName);
+  } else {
+    memoryStoreRefCounts.set(dbInfo.store, nextCount);
+  }
 }
 
 function clear(this: MemoryDriverContext): Promise<void> {
@@ -222,20 +263,23 @@ function iterate<T, U>(
   const promise = withMemoryErrorContext(
     this.ready().then(async () => {
       const store = this._dbInfo.store;
-      const entries = store.entries();
+      // Snapshot keys once so concurrent readwrite transaction commits cannot
+      // reset a live MapIterator into an infinite re-visit loop, while still
+      // cloning values lazily per entry.
+      const snapshotKeys = await runStoreOperation(store, () =>
+        Array.from(store.keys())
+      );
       let iterationNumber = 1;
 
-      while (true) {
+      for (const key of snapshotKeys) {
         const entry = await runStoreOperation(store, async () => {
-          const next = entries.next();
-          if (next.done) {
+          if (!store.has(key)) {
             return null;
           }
-          const [key, value] = next.value;
-          return { key, value: await cloneValue(value as T) };
+          return { key, value: await cloneValue(store.get(key) as T) };
         });
         if (!entry) {
-          return undefined;
+          continue;
         }
 
         const result = await iterator(
@@ -247,6 +291,7 @@ function iterate<T, U>(
           return result;
         }
       }
+      return undefined;
     }),
     'iterate'
   );
@@ -396,11 +441,19 @@ function dropInstance(
   this: MemoryDriverContext,
   options?: LocalSpaceConfig
 ): Promise<void> {
+  const effectiveOptions: LocalSpaceConfig = { ...(options || {}) };
+
   const promise = withMemoryErrorContext(
     this.ready().then(async () => {
       const current = this._dbInfo;
-      const name = options?.name ?? current.name;
+      if (!effectiveOptions.name) {
+        effectiveOptions.name = current.name;
+        if (!effectiveOptions.storeName) {
+          effectiveOptions.storeName = current.storeName;
+        }
+      }
 
+      const name = effectiveOptions.name;
       if (!name) {
         throw createLocalSpaceError('INVALID_ARGUMENT', 'Invalid arguments', {
           driver: DRIVER_NAME,
@@ -408,27 +461,27 @@ function dropInstance(
         });
       }
 
-      const hasOptions = typeof options !== 'undefined';
-      const hasStoreName = typeof options?.storeName === 'string';
-      const storeName = hasStoreName ? options!.storeName! : current.storeName;
-
-      const database = memoryDatabases[name];
+      const database = memoryDatabases.get(name);
       if (!database) {
         return;
       }
 
-      if (!hasOptions || hasStoreName) {
-        const store = database[storeName];
+      const targetStoreName = effectiveOptions.storeName;
+      if (targetStoreName) {
+        const store = database.get(targetStoreName);
         if (store) {
           await runStoreOperation(store, () => store.clear());
+          pruneStoreIfUnused(name, targetStoreName);
         }
         return;
       }
 
+      const entries = Array.from(database.entries());
       await Promise.all(
-        Object.values(database).map((store) =>
-          runStoreOperation(store, () => store.clear())
-        )
+        entries.map(async ([storeKey, store]) => {
+          await runStoreOperation(store, () => store.clear());
+          pruneStoreIfUnused(name, storeKey);
+        })
       );
     }),
     'dropInstance',
@@ -527,7 +580,11 @@ function runTransaction<T>(
 
         const result = await runner(scope);
         if (mode === 'readwrite') {
-          committedStore.clear();
+          for (const existingKey of Array.from(committedStore.keys())) {
+            if (!transactionStore.has(existingKey)) {
+              committedStore.delete(existingKey);
+            }
+          }
           for (const [entryKey, entryValue] of transactionStore.entries()) {
             committedStore.set(entryKey, entryValue);
           }
@@ -545,6 +602,7 @@ function runTransaction<T>(
 const memoryStorageWrapper: Driver = {
   _driver: DRIVER_NAME,
   _initStorage,
+  _closeStorage,
   _support: true,
   _capabilities: {
     transactions: true,

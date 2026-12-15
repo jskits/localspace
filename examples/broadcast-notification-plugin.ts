@@ -281,6 +281,12 @@ export const broadcastNotificationPlugin = (
     afterDropInstance: (dropOptions, context) => {
       const currentName = context.config.name ?? 'localforage';
       const currentStore = context.config.storeName ?? 'keyvaluepairs';
+      if (
+        dropOptions?.bucket?.name !== undefined &&
+        dropOptions.bucket.name !== context.config.bucket?.name
+      ) {
+        return;
+      }
       if (dropOptions?.name && dropOptions.name !== currentName) {
         return;
       }

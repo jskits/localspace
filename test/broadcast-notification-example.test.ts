@@ -215,6 +215,19 @@ describe('broadcast notification plugin example', () => {
     expect(JSON.stringify(context.metadata)).not.toContain('aborted');
   });
 
+  it('ignores notifications for drops in another storage bucket', async () => {
+    vi.stubGlobal('BroadcastChannel', BroadcastChannelMock);
+    const plugin = broadcastNotificationPlugin();
+    const context = createContext();
+    context.config.bucket = { name: 'local' };
+    await plugin.onInit?.(context);
+    await plugin.afterDropInstance?.({ bucket: { name: 'other' } }, context);
+    const channel = BroadcastChannelMock.instances[0];
+    expect(channel.messages).toEqual([]);
+    await plugin.afterDropInstance?.({ bucket: { name: 'local' } }, context);
+    expect(channel.messages).toHaveLength(1);
+  });
+
   it('broadcasts clear and drop notifications once per operation', async () => {
     vi.stubGlobal('BroadcastChannel', BroadcastChannelMock);
     const name = `broadcast-destructive-${Math.random().toString(36).slice(2)}`;

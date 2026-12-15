@@ -81,6 +81,20 @@ export function createBlob(
   }
 }
 
+const mapSizeGetter = Object.getOwnPropertyDescriptor(Map.prototype, 'size')!.get!;
+const mapForEach = Map.prototype.forEach;
+
+const isMapInstance = (value: unknown): value is Map<unknown, unknown> => {
+  try {
+    // Check the internal Map slot across realms without consulting user
+    // properties such as Symbol.toStringTag or an overridden forEach.
+    mapSizeGetter.call(value);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 /**
  * Normalize batch inputs (array/map/object) into a flat list of key/value pairs
  */
@@ -91,13 +105,10 @@ export function normalizeBatchEntries<T>(
     return items.map(({ key, value }) => ({ key: normalizeKey(key), value }));
   }
 
-  if (
-    items instanceof Map ||
-    Object.prototype.toString.call(items) === '[object Map]'
-  ) {
+  if (isMapInstance(items)) {
     const normalized: KeyValuePair<T>[] = [];
-    (items as Map<string, T>).forEach((value, key) => {
-      normalized.push({ key: normalizeKey(key), value });
+    mapForEach.call(items, (value: unknown, key: unknown) => {
+      normalized.push({ key: normalizeKey(key), value: value as T });
     });
     return normalized;
   }

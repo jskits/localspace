@@ -1,7 +1,9 @@
+import vm from 'node:vm';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import {
   extend,
   includes,
+  normalizeBatchEntries,
   normalizeKey,
   isArray,
   createBlob,
@@ -19,6 +21,25 @@ describe('helper utilities', () => {
 
     expect(result).toEqual({ foo: 1, bar: 2, arr: ['a', 'b'] });
     expect(result.arr).not.toBe(source.arr);
+  });
+
+  it('normalizes cross-realm maps without consulting overridden properties', () => {
+    const input = vm.runInNewContext("new Map([['a', 1]])");
+    Object.defineProperty(input, 'forEach', {
+      get() {
+        throw new Error('unexpected forEach lookup');
+      },
+    });
+    expect(normalizeBatchEntries(input)).toEqual([{ key: 'a', value: 1 }]);
+  });
+
+  it('ignores a record’s Symbol.toStringTag during batch normalization', () => {
+    const input = Object.defineProperty({ key: 42 }, Symbol.toStringTag, {
+      get() {
+        throw new Error('unexpected tag lookup');
+      },
+    });
+    expect(normalizeBatchEntries(input)).toEqual([{ key: 'key', value: 42 }]);
   });
 
   it('normalizeKey converts non-string and warns', () => {

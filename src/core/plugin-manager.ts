@@ -302,7 +302,10 @@ export class PluginManager {
 
   private backgroundTaskPauseDepth = 0;
 
-  private activeBackgroundTaskPauses: PluginBackgroundTaskPause[] = [];
+  private activeBackgroundTaskPauses = new Map<
+    LocalSpacePlugin,
+    PluginBackgroundTaskPause
+  >();
 
   private readonly destroyed = new WeakSet<LocalSpacePlugin>();
 
@@ -550,7 +553,9 @@ export class PluginManager {
         pause.resume();
       }
     } catch (error) {
-      if (!this.initFailurePause) {
+      if (this.initFailurePause) {
+        this.pauseNewlyInitializedBackgroundTasks();
+      } else {
         this.initFailurePause = this.pauseBackgroundTasks();
       }
       throw error;
@@ -1370,31 +1375,38 @@ export class PluginManager {
     await this.destroyPlugins(true);
   }
 
-  pauseBackgroundTasks(): PluginBackgroundTaskPause {
-    if (this.backgroundTaskPauseDepth === 0) {
-      const pauses: PluginBackgroundTaskPause[] = [];
-      try {
-        for (const { plugin } of this.pluginRegistry) {
-          if (!this.initialized.has(plugin) || this.destroyed.has(plugin)) {
-            continue;
-          }
-          const controller = getPluginBackgroundTaskController(plugin);
-          if (controller) {
-            const context = this.createContext(null);
-            pauses.push(controller(this.contextForPlugin(plugin, context)));
-          }
+  private pauseNewlyInitializedBackgroundTasks(): void {
+    const newlyPaused: Array<[LocalSpacePlugin, PluginBackgroundTaskPause]> = [];
+    try {
+      for (const { plugin } of this.pluginRegistry) {
+        if (
+          !this.initialized.has(plugin) ||
+          this.destroyed.has(plugin) ||
+          this.activeBackgroundTaskPauses.has(plugin)
+        ) {
+          continue;
         }
-      } catch (error) {
-        for (const pause of pauses.slice().reverse()) {
-          pause.resume();
+        const controller = getPluginBackgroundTaskController(plugin);
+        if (controller) {
+          const context = this.createContext(null);
+          const pause = controller(this.contextForPlugin(plugin, context));
+          this.activeBackgroundTaskPauses.set(plugin, pause);
+          newlyPaused.push([plugin, pause]);
         }
-        throw error;
       }
-      this.activeBackgroundTaskPauses = pauses;
+    } catch (error) {
+      for (const [plugin, pause] of newlyPaused.reverse()) {
+        this.activeBackgroundTaskPauses.delete(plugin);
+        pause.resume();
+      }
+      throw error;
     }
+  }
 
+  pauseBackgroundTasks(): PluginBackgroundTaskPause {
+    this.pauseNewlyInitializedBackgroundTasks();
     this.backgroundTaskPauseDepth += 1;
-    const pausesSnapshot = this.activeBackgroundTaskPauses;
+    const pausesSnapshot = Array.from(this.activeBackgroundTaskPauses.values());
     let resumed = false;
     return {
       pending: pausesSnapshot.some((pause) => pause.pending),
@@ -1411,9 +1423,9 @@ export class PluginManager {
           this.backgroundTaskPauseDepth - 1
         );
         if (this.backgroundTaskPauseDepth === 0) {
-          const toResume = this.activeBackgroundTaskPauses;
-          this.activeBackgroundTaskPauses = [];
-          for (const pause of toResume.slice().reverse()) {
+          const toResume = Array.from(this.activeBackgroundTaskPauses.values());
+          this.activeBackgroundTaskPauses.clear();
+          for (const pause of toResume.reverse()) {
             pause.resume();
           }
         }
@@ -1424,7 +1436,7 @@ export class PluginManager {
   private async destroyPlugins(initializedOnly: boolean): Promise<void> {
     this.initFailurePause = null;
     this.backgroundTaskPauseDepth = 0;
-    this.activeBackgroundTaskPauses = [];
+    this.activeBackgroundTaskPauses.clear();
     const plugins = this.pluginRegistry
       .map((entry) => entry.plugin)
       .slice()

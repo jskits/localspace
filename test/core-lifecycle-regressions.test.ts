@@ -435,6 +435,34 @@ describe('core lifecycle, proxy, and registry regressions', () => {
     });
   });
 
+  it('pauses a TTL timer first initialized during a failed retry', async () => {
+    vi.useFakeTimers();
+    const first = vi.fn().mockRejectedValueOnce(new Error('first pass'));
+    const last = vi.fn().mockRejectedValueOnce(new Error('second pass'));
+    const onExpire = vi.fn();
+    const instance = new LocalSpace({
+      name: uniqueName('retry-sweep'),
+      driver: localspace.MEMORY,
+      plugins: [
+        { name: 'early', priority: 20, onInit: first, onError() {} },
+        ttlPlugin({ defaultTTL: 1, cleanupInterval: 10, onExpire }),
+        { name: 'late', priority: 1, onInit: last, onError() {} },
+      ],
+    });
+    try {
+      await expect(instance.keys()).rejects.toThrow('first pass');
+      await expect(instance.keys()).rejects.toThrow('second pass');
+      await vi.advanceTimersByTimeAsync(30);
+      expect(last).toHaveBeenCalledOnce();
+      await instance.setItem('expired', 1);
+      await vi.advanceTimersByTimeAsync(30);
+      expect(onExpire).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+      await instance.close();
+    }
+  });
+
   it('pauses earlier TTL background timer when a lower-priority plugin fails onInit', async () => {
     const initAttempts = vi.fn();
     const broken: LocalSpacePlugin = {

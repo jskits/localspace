@@ -113,6 +113,16 @@ describe('serializer round-trip behaviour', () => {
     expect(tagGetter).not.toHaveBeenCalled();
   });
 
+  it.each(['', 'abc'])('preserves a tilde in the MIME type for %j', async (text) => {
+    const type = 'application/x~custom';
+    const blob = new Blob([text], { type });
+    const encoded = await serializer.serialize(blob);
+    const decoded = serializer.deserialize(encoded) as Blob;
+    expect(decoded.type).toBe(type);
+    expect(decoded.size).toBe(blob.size);
+    expect(await serializer.serialize(decoded)).toBe(encoded);
+  });
+
   const supportsBlobArrayBuffer =
     typeof Blob !== 'undefined' &&
     typeof Blob.prototype.arrayBuffer === 'function';

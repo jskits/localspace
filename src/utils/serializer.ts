@@ -16,7 +16,6 @@ for (let i = 0; i < BASE_CHARS.length; i++) {
 }
 
 const BLOB_TYPE_PREFIX = '~~local_forage_type~';
-const BLOB_TYPE_PREFIX_REGEX = /^~~local_forage_type~([^~]*)~/;
 
 const SERIALIZED_MARKER = '__lfsc__:';
 const SERIALIZED_MARKER_LENGTH = SERIALIZED_MARKER.length;
@@ -537,12 +536,13 @@ function deserialize(value: string): unknown {
   let blobType: string | undefined;
   let actualSerializedString = serializedString;
 
-  // Handle backwards-compatible blob type
-  if (type === TYPE_BLOB && BLOB_TYPE_PREFIX_REGEX.test(serializedString)) {
-    const matcher = serializedString.match(BLOB_TYPE_PREFIX_REGEX);
-    if (matcher) {
-      blobType = matcher[1];
-      actualSerializedString = serializedString.substring(matcher[0].length);
+  // MIME types can contain a tilde. Base64 cannot, so the final tilde
+  // separates the type from the bytes, including for an empty payload.
+  if (type === TYPE_BLOB && serializedString.startsWith(BLOB_TYPE_PREFIX)) {
+    const end = serializedString.lastIndexOf('~');
+    if (end >= BLOB_TYPE_PREFIX.length) {
+      blobType = serializedString.slice(BLOB_TYPE_PREFIX.length, end);
+      actualSerializedString = serializedString.slice(end + 1);
     }
   }
 

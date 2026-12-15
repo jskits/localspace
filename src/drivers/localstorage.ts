@@ -383,23 +383,34 @@ const rollbackLocalStorageWrites = (
   keyPrefix: string,
   originals: Map<string, string | null>
 ): void => {
-  // Remove newly added keys first to free quota before restoring overwritten values.
-  for (const [key, prev] of originals.entries()) {
+  // A batch can shrink one value and spend the freed quota growing another.
+  // Undo the growth before trying to restore any larger original values.
+  const deferred: Array<[string, string]> = [];
+  for (const [key, prev] of originals) {
+    const fullKey = keyPrefix + key;
     if (prev === null) {
       try {
-        localStorage.removeItem(keyPrefix + key);
+        localStorage.removeItem(fullKey);
       } catch {
-        // Best-effort rollback so the original write error is preserved.
+        // Preserve the original write error even if rollback fails.
       }
+      continue;
     }
-  }
-  for (const [key, prev] of originals.entries()) {
-    if (prev !== null) {
-      try {
-        localStorage.setItem(keyPrefix + key, prev);
-      } catch {
-        // Best-effort rollback so the original write error is preserved.
+    try {
+      if (prev.length <= (localStorage.getItem(fullKey)?.length ?? 0)) {
+        localStorage.setItem(fullKey, prev);
+        continue;
       }
+    } catch {
+      // Retry the restore after the remaining entries have freed space.
+    }
+    deferred.push([fullKey, prev]);
+  }
+  for (const [fullKey, prev] of deferred) {
+    try {
+      localStorage.setItem(fullKey, prev);
+    } catch {
+      // Preserve the original write error even if rollback fails.
     }
   }
 };

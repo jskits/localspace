@@ -330,17 +330,20 @@ describe('driver and serializer regressions', () => {
         return origRemoveItem.call(this, key);
       });
 
-      await expect(
-        store.setItems([
-          { key: 'k1', value: 's' },
-          { key: 'k2', value: 'y'.repeat(250) },
-          { key: 'k3', value: 'z'.repeat(200) },
-        ])
-      ).rejects.toMatchObject({ code: 'QUOTA_EXCEEDED' });
+      for (const originalK2 of [null, 'old']) {
+        if (originalK2 !== null) await store.setItem('k2', originalK2);
+        await expect(
+          store.setItems([
+            { key: 'k1', value: 's' },
+            { key: 'k2', value: 'y'.repeat(250) },
+            { key: 'k3', value: 'z'.repeat(200) },
+          ])
+        ).rejects.toMatchObject({ code: 'QUOTA_EXCEEDED' });
 
-      await expect(store.getItem('k1')).resolves.toBe('x'.repeat(200));
-      await expect(store.getItem('k2')).resolves.toBeNull();
-      await expect(store.getItem('k3')).resolves.toBeNull();
+        await expect(store.getItem('k1')).resolves.toBe('x'.repeat(200));
+        await expect(store.getItem('k2')).resolves.toBe(originalK2);
+        await expect(store.getItem('k3')).resolves.toBeNull();
+      }
 
       vi.restoreAllMocks();
       await store.dropInstance({ name });

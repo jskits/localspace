@@ -47,7 +47,7 @@ const complianceError = (driver: unknown, reason: string) =>
     reason,
   });
 
-export const cloneDriverDefinition = (driver: Driver): Readonly<Driver> => {
+const cloneDriverDefinition = (driver: Driver): Readonly<Driver> => {
   if (!driver || typeof driver !== 'object') {
     throw complianceError(undefined, 'definition must be an object');
   }
@@ -143,6 +143,34 @@ export class DriverRegistry {
     options: DriverRegistrationOptions = {}
   ): Promise<void> {
     const definition = cloneDriverDefinition(driver);
+    return this.registerSnapshot(definition, options);
+  }
+
+  registerBatch(drivers: Driver[]): Promise<void>[] {
+    const snapshots: Readonly<Driver>[] = [];
+    const seenNames = new Set<string>();
+    for (const driver of drivers) {
+      const snapshot = cloneDriverDefinition(driver);
+      if (
+        seenNames.has(snapshot._driver) ||
+        this.entries.has(snapshot._driver)
+      ) {
+        throw createLocalSpaceError(
+          'DRIVER_COMPLIANCE',
+          `Driver "${snapshot._driver}" is already registered in this scope.`,
+          { driver: snapshot._driver, reason: 'duplicate-driver' }
+        );
+      }
+      seenNames.add(snapshot._driver);
+      snapshots.push(snapshot);
+    }
+    return snapshots.map((snapshot) => this.registerSnapshot(snapshot));
+  }
+
+  private registerSnapshot(
+    definition: Readonly<Driver>,
+    options: DriverRegistrationOptions = {}
+  ): Promise<void> {
     const name = definition._driver;
     const previousEntry = this.entries.get(name);
     if (previousEntry && options.overwrite !== true) {
@@ -169,6 +197,12 @@ export class DriverRegistry {
       }
       if (candidate) {
         this.entries.set(name, candidate);
+      } else if (this.parent) {
+        // A scoped definition owns its name even when its probe fails. Keep
+        // the failed entry so lookups cannot fall through to a different store.
+        entry.supported = false;
+        entry.supportPromise = Promise.resolve(false);
+        entry.previous = undefined;
       } else {
         this.entries.delete(name);
       }
@@ -214,11 +248,14 @@ export class DriverRegistry {
   }
 
   has(name: string): boolean {
-    return this.entries.has(name) || this.parent?.has(name) === true;
+    const entry = this.entries.get(name);
+    return entry ? !entry.failed : this.parent?.has(name) === true;
   }
 
   get(name: string): Readonly<Driver> | undefined {
-    return this.entries.get(name)?.definition ?? this.parent?.get(name);
+    const entry = this.entries.get(name);
+    if (!entry) return this.parent?.get(name);
+    return entry.failed ? undefined : entry.definition;
   }
 
   supports(name: string): boolean {

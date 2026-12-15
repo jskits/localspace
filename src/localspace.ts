@@ -44,7 +44,6 @@ import {
   validateStorageValueWrite,
 } from './core/storage-value.js';
 import {
-  cloneDriverDefinition,
   DriverRegistry,
   globalDriverRegistry,
   registerBuiltInDriver,
@@ -324,22 +323,9 @@ export class LocalSpace implements LocalSpaceInstance {
     // Validate every construction-scoped driver synchronously before starting
     // async _support() checks so a later invalid driver cannot orphan an
     // earlier driver's rejected support promise.
-    const seenDriverNames = new Set<string>();
-    for (const driver of drivers) {
-      const snapshot = cloneDriverDefinition(driver);
-      if (seenDriverNames.has(snapshot._driver)) {
-        throw createLocalSpaceError(
-          'DRIVER_COMPLIANCE',
-          `Driver "${snapshot._driver}" is already registered in this scope.`,
-          { driver: snapshot._driver, reason: 'duplicate-driver' }
-        );
-      }
-      seenDriverNames.add(snapshot._driver);
-    }
-
-    const driverInitializationPromises = drivers.map((driver) =>
-      this._driverRegistry.register(driver).catch(() => undefined)
-    );
+    const driverInitializationPromises = this._driverRegistry
+      .registerBatch(drivers)
+      .map((promise) => promise.catch(() => undefined));
     const waitForDrivers = Promise.all([
       BuiltInDriverInitialization.catch(() => undefined),
       ...driverInitializationPromises,

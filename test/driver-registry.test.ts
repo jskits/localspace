@@ -110,6 +110,41 @@ describe('driver registry and sessions', () => {
     await unrelated.close();
   });
 
+  it.each(['sync', 'async'] as const)(
+    'keeps a failed %s support probe from exposing a same-name global driver',
+    async (kind) => {
+      const name = uniqueDriverName('shadow');
+      const global = createSessionDriver(name);
+      const initialize = vi.spyOn(global, '_initStorage');
+      await registerDriver(global);
+
+      const scoped = createSessionDriver(name);
+      scoped._support = () => {
+        const error = new Error('scoped backend unavailable');
+        if (kind === 'sync') throw error;
+        return Promise.reject(error);
+      };
+      const store = new LocalSpace({ driver: name, drivers: [scoped] });
+      await expect(store.setItem('key', 1)).rejects.toMatchObject({
+        code: 'DRIVER_UNAVAILABLE',
+      });
+      expect(store.supports(name)).toBe(false);
+      await expect(store.getDriver(name)).rejects.toMatchObject({
+        code: 'DRIVER_NOT_FOUND',
+      });
+      await store.setDriver([name, store.MEMORY]);
+      await store.setItem('key', 2);
+      expect(store.driver()).toBe(store.MEMORY);
+      expect(initialize).not.toHaveBeenCalled();
+      await store.close();
+
+      const other = new LocalSpace({ driver: name });
+      await other.ready();
+      expect(initialize).toHaveBeenCalledOnce();
+      await other.close();
+    }
+  );
+
   it('makes explicit registration realm-wide and protects duplicate names', async () => {
     const driverName = uniqueDriverName('global-scope');
     const existing = new LocalSpace();

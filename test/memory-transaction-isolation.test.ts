@@ -27,6 +27,36 @@ const uniqueName = (prefix: string) =>
   `${prefix}-${Math.random().toString(36).slice(2)}`;
 
 describe('Memory realm/store transaction scheduling', () => {
+  it.each(['clear', 'remove'])(
+    'preserves insertion order when a transaction reinserts keys after %s',
+    async (operation) => {
+      const name = uniqueName('memory-reinsert');
+      const first = await createStore(name);
+      const peer = await createStore(name);
+      await first.setItem('a', 1);
+      await first.setItem('b', 2);
+      const order = await first.runTransaction('readwrite', async (scope) => {
+        if (operation === 'clear') {
+          await scope.clear();
+          await scope.set('b', 2);
+        } else {
+          await scope.remove('a');
+        }
+        await scope.set('a', 3);
+        return scope.keys();
+      });
+      expect(order).toEqual(['b', 'a']);
+      expect(await peer.keys()).toEqual(order);
+      expect(await peer.key(0)).toBe('b');
+      const seen: string[] = [];
+      await peer.iterate((_value, key) => {
+        seen.push(key);
+      });
+      expect(seen).toEqual(order);
+      await Promise.all([first.close(), peer.close()]);
+    }
+  );
+
   it('queues ordinary operations from another instance behind a transaction', async () => {
     const name = uniqueName('memory-ordinary-queue');
     const first = await createStore(name);

@@ -620,11 +620,8 @@ function runTransaction<T>(
 
         const result = await runner(scope);
         if (mode === 'readwrite') {
-          for (const existingKey of Array.from(committedStore.keys())) {
-            if (!transactionStore.has(existingKey)) {
-              committedStore.delete(existingKey);
-            }
-          }
+          // Keep the shared Map identity and replay the transaction's key order.
+          committedStore.clear();
           for (const [entryKey, entryValue] of transactionStore.entries()) {
             committedStore.set(entryKey, entryValue);
           }

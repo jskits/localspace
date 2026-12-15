@@ -88,7 +88,8 @@ jobs:
       - name: Install applesimutils
         run: |
           brew tap wix/brew
-          brew install applesimutils
+          brew trust --formula wix/brew/applesimutils
+          brew install wix/brew/applesimutils
 
       # The pinned pnpm configuration skips dependency postinstall scripts.
       - name: Build the Detox framework and test runner

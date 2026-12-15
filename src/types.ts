@@ -560,9 +560,9 @@ export type PluginStage = 'init' | 'before' | 'after' | 'destroy';
 
 export interface PluginContext {
   /**
-   * The safe LocalSpace receiver for the current hook. Operation hooks receive
-   * the public instance; lifecycle hooks receive a callback-scoped receiver
-   * that rejects same-instance reentry while the callback is pending.
+   * Foreground operation hooks receive the public instance. Lifecycle hooks
+   * reject same-instance reentry while pending. Hooks awaited by a background
+   * TTL sweep reject close() and setDriver() through this receiver.
    */
   instance: LocalSpaceInstance;
   /**

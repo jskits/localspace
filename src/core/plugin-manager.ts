@@ -16,7 +16,10 @@ import { normalizeBatchEntries } from '../utils/helpers.js';
 import {
   getBuiltInStorageTransformKind,
   getPluginBackgroundTaskController,
+  hasPluginInternalOperation,
   isPluginValueHidden,
+  markPluginInternalOperation,
+  TTL_BACKGROUND_CLEANUP_OPERATION,
   markPluginValueHidden,
   sharePluginContextInternalState,
   type PluginBackgroundTaskPause,
@@ -43,7 +46,7 @@ type PluginLifecycleInvocation = {
 
 type PluginLifecycleBridge = {
   createInvocation(
-    lifecycle: 'plugin-init' | 'plugin-destroy'
+    lifecycle: 'plugin-init' | 'plugin-destroy' | 'plugin-sweep'
   ): PluginLifecycleInvocation;
 };
 
@@ -916,6 +919,13 @@ export class PluginManager {
       undefined,
       parentContext?.transactionScope
     );
+    // A logical batch hook may create new item contexts by renaming keys.
+    if (
+      parentContext &&
+      hasPluginInternalOperation(parentContext, TTL_BACKGROUND_CLEANUP_OPERATION)
+    ) {
+      markPluginInternalOperation(context, TTL_BACKGROUND_CLEANUP_OPERATION);
+    }
     context.operationState.isBatch = true;
     return { requestedKey: key, targetKey: key, context };
   }
@@ -1521,7 +1531,9 @@ export class PluginManager {
 
     if (typeof plugin.onError === 'function') {
       try {
-        await plugin.onError(error, info);
+        await this.invokeOperationHook(plugin, context, () =>
+          plugin.onError!(error, info)
+        );
         return;
       } catch (hookError) {
         console.error(
@@ -1534,6 +1546,26 @@ export class PluginManager {
     console.warn(`Plugin "${plugin.name}" error during ${operation}`, error);
   }
 
+  private invokeOperationHook<T>(
+    plugin: LocalSpacePlugin,
+    context: PluginContext,
+    executor: (context: PluginContext) => T | Promise<T>
+  ): T | Promise<T> {
+    const view = this.contextForPlugin(plugin, context);
+    if (
+      !hasPluginInternalOperation(context, TTL_BACKGROUND_CLEANUP_OPERATION) ||
+      getBuiltInStorageTransformKind(plugin) === 'ttl'
+    ) {
+      return executor(view);
+    }
+
+    // Only the callback must avoid waiting on its own sweep. Concurrent
+    // callers on the public instance can still pause and drain it normally.
+    const sweep = this.lifecycleBridge.createInvocation('plugin-sweep');
+    view.instance = sweep.instance;
+    return sweep.invoke(() => executor(view));
+  }
+
   private async invokeValueHook<T>(
     plugin: LocalSpacePlugin,
     executor: (context: PluginContext) => Promise<T> | T,
@@ -1544,7 +1576,7 @@ export class PluginManager {
     fallback: T
   ): Promise<T> {
     try {
-      const result = await executor(this.contextForPlugin(plugin, context));
+      const result = await this.invokeOperationHook(plugin, context, executor);
       return (typeof result === 'undefined' ? fallback : result) as T;
     } catch (error) {
       const policy = this.host.config('pluginErrorPolicy') ?? 'lenient';
@@ -1573,7 +1605,7 @@ export class PluginManager {
     fallback: T
   ): Promise<T> {
     try {
-      const result = await executor(this.contextForPlugin(plugin, context));
+      const result = await this.invokeOperationHook(plugin, context, executor);
       return (typeof result === 'undefined' ? fallback : result) as T;
     } catch (error) {
       await this.dispatchPluginError(
@@ -1597,7 +1629,7 @@ export class PluginManager {
     context: PluginContext
   ): Promise<void> {
     try {
-      await executor(this.contextForPlugin(plugin, context));
+      await this.invokeOperationHook(plugin, context, executor);
     } catch (error) {
       await this.dispatchPluginError(
         plugin,
@@ -1619,7 +1651,7 @@ export class PluginManager {
     context: PluginContext
   ): Promise<void> {
     try {
-      await executor(this.contextForPlugin(plugin, context));
+      await this.invokeOperationHook(plugin, context, executor);
     } catch (error) {
       const policy = this.host.config('pluginErrorPolicy') ?? 'lenient';
       if (this.shouldPropagate(error, policy)) {

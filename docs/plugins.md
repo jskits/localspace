@@ -70,8 +70,11 @@ have still had a cleanup attempt. A later `close()` retries only failed plugin
 and driver cleanup. Under `lenient`, an ordinary custom-plugin teardown error is
 reported and treated as complete.
 
-`context.instance` is always safe to call for the current hook. Operation hooks
-receive the public instance. Lifecycle callbacks receive a callback-scoped
+Use `context.instance` for calls from a hook. Foreground operation hooks
+receive the public instance. Hooks awaited by a background TTL sweep receive
+a scoped receiver that rejects `close()` and `setDriver()` to avoid waiting on
+their own sweep. An external caller can still wait for the sweep to finish.
+Lifecycle callbacks receive a callback-scoped
 receiver that rejects same-instance storage/lifecycle reentry while the
 callback is pending, including across `await`. `context.instanceToken` is the
 stable identity shared by every context for one store; use it as a WeakMap key

@@ -144,6 +144,7 @@ const prepareStorageValueBatch = (
 type LifecycleCallback =
   | 'plugin-init'
   | 'plugin-destroy'
+  | 'plugin-sweep'
   | 'driver-init'
   | 'driver-close';
 
@@ -2037,9 +2038,11 @@ export class LocalSpace implements LocalSpaceInstance {
             return (...args: unknown[]) => {
               const invocation = getActiveInvocation();
               if (invocation) {
-                return Promise.reject(
-                  target._lifecycleReentryError(property, invocation.lifecycle)
+                const error = target._lifecycleReentryError(
+                  property,
+                  invocation.lifecycle
                 );
+                if (error) return Promise.reject(error);
               }
               return contextualValue.apply(callbackReceiver, args);
             };
@@ -2122,16 +2125,25 @@ export class LocalSpace implements LocalSpaceInstance {
     if (!this._invokingLifecycleCallback) {
       return;
     }
-    throw this._lifecycleReentryError(
+    const error = this._lifecycleReentryError(
       operation,
       this._invokingLifecycleCallback
     );
+    if (error) throw error;
   }
 
   private _lifecycleReentryError(
     operation: string,
     lifecycle: LifecycleCallback
-  ): LocalSpaceError {
+  ): LocalSpaceError | null {
+    if (lifecycle === 'plugin-sweep') {
+      if (operation !== 'close' && operation !== 'setDriver') return null;
+      return createLocalSpaceError(
+        'OPERATION_FAILED',
+        `Cannot ${operation} from a hook awaited by the active TTL sweep.`,
+        { operation, reason: 'active-operations', lifecycle }
+      );
+    }
     return createLocalSpaceError(
       'OPERATION_FAILED',
       `Cannot call ${operation} from a LocalSpace lifecycle callback.`,

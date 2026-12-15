@@ -633,8 +633,10 @@ deletion.
 
 Plugin lifecycle callbacks receive a callback-scoped guarded receiver in
 `context.instance`. Same-instance storage or lifecycle reentry during an async
-lifecycle callback rejects to prevent deadlocks. Operation hooks receive the
-public instance instead. `context.instanceToken` provides stable, non-callable
+lifecycle callback rejects to prevent deadlocks. Foreground operation hooks
+receive the public instance. Hooks awaited by a background TTL sweep must use
+`context.instance`, which rejects `close()` and `setDriver()` during that hook.
+`context.instanceToken` provides stable, non-callable
 identity across all hooks, and transaction hooks receive
 `context.transactionScope`.
 

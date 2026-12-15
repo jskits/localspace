@@ -236,6 +236,102 @@ describe('core lifecycle, proxy, and registry regressions', () => {
     await instance.close();
   });
 
+  it.each(['close', 'setDriver'] as const)(
+    'rejects %s from an awaited TTL sweep hook without blocking cleanup',
+    async (operation) => {
+      let failure: unknown;
+      const instance = new LocalSpace({
+        name: uniqueName('ttl-reentry'),
+        driver: localspace.MEMORY,
+        plugins: [
+          ttlPlugin({ defaultTTL: 1_000, cleanupInterval: 10 }),
+          {
+            name: 'reentrant-sweep',
+            async beforeKeys(context) {
+              await Promise.resolve();
+              try {
+                if (operation === 'close') await context.instance.close();
+                else await context.instance.setDriver(localspace.MEMORY);
+              } catch (error) {
+                failure = error;
+              }
+            },
+          },
+        ],
+      });
+      await instance.setItem('seed', 'ok');
+      await vi.waitFor(() =>
+        expect(failure).toMatchObject({
+          code: 'OPERATION_FAILED',
+          details: { operation, reason: 'active-operations' },
+        })
+      );
+      await instance.close();
+    }
+  );
+
+  it('allows an external close while a sweep hook awaits its rejection', async () => {
+    let report!: (error: unknown) => void;
+    const failure = new Promise<unknown>((resolve) => {
+      report = resolve;
+    });
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const instance = new LocalSpace({
+      name: uniqueName('ttl-external-close'),
+      driver: localspace.MEMORY,
+      plugins: [
+        ttlPlugin({ defaultTTL: 1_000, cleanupInterval: 10 }),
+        {
+          name: 'reselect',
+          async beforeKeys(context) {
+            await context.instance.setDriver(localspace.MEMORY).catch(report);
+            await gate;
+          },
+        },
+      ],
+    });
+    await instance.setItem('seed', 'ok');
+    expect(await failure).toMatchObject({ code: 'OPERATION_FAILED' });
+    const closing = instance.close();
+    release();
+    await expect(closing).resolves.toBeUndefined();
+  });
+
+  it('guards async visibility hooks on renamed sweep entries', async () => {
+    let report!: (error: unknown) => void;
+    const failure = new Promise<unknown>((resolve) => {
+      report = resolve;
+    });
+    const instance = new LocalSpace({
+      name: uniqueName('ttl-sweep-rename'),
+      driver: localspace.MEMORY,
+      plugins: [
+        ttlPlugin({ defaultTTL: 1_000, cleanupInterval: 10 }),
+        {
+          name: 'rename-during-sweep',
+          afterGetItems: (entries) =>
+            entries.map(({ key, value }) => ({ key: 'ns:' + key, value })),
+          async isValueVisible(key, _value, context) {
+            if (key === 'ns:seed') {
+              await Promise.resolve();
+              await context.instance.close().catch(report);
+            }
+            return true;
+          },
+        },
+      ],
+    });
+    await instance.setItem('seed', 'ok');
+    expect(await failure).toMatchObject({
+      code: 'OPERATION_FAILED',
+      details: { reason: 'active-operations' },
+    });
+    await instance.close();
+  });
+
   it('pauses TTL background sweep during setDriver() instead of rejecting with active-operations', async () => {
     let releaseRead!: () => void;
     let markReadStarted!: () => void;

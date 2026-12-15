@@ -63,6 +63,35 @@ afterEach(() => {
 });
 
 describe('encryption plugin fail-closed behavior', () => {
+  it('keeps the imported key when the crypto provider transfers its input', async () => {
+    const subtle = new Proxy(crypto.subtle, {
+      get(target, property) {
+        const method = Reflect.get(target, property, target);
+        if (property === 'importKey') {
+          return async (...args: Parameters<SubtleCrypto['importKey']>) => {
+            const imported = await method.apply(target, args);
+            const bytes = args[1] as ArrayBuffer;
+            structuredClone(bytes, { transfer: [bytes] });
+            return imported;
+          };
+        }
+        return typeof method === 'function' ? method.bind(target) : method;
+      },
+    });
+    const key = new Uint8Array(32).fill(42).buffer;
+    const { secure, raw } = await createMemoryStores(
+      'encryption-transferred-key',
+      encryptionPlugin({ key, subtle })
+    );
+    try {
+      await secure.setItem('test', 'payload');
+      expect(await secure.getItem('test')).toBe('payload');
+      expect(key.byteLength).toBe(32);
+    } finally {
+      await Promise.all([secure.close(), raw.close()]);
+    }
+  });
+
   it('rejects unencrypted stored values unless plaintext reads are allowed', async () => {
     const { secure, raw, config } = await createMemoryStores(
       'encryption-plaintext-read',

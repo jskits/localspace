@@ -306,18 +306,20 @@ type SnapshottedKeyMaterial = {
   };
 };
 
-const wipeKeyMaterial = (material: SnapshottedKeyMaterial): void => {
-  if (material.rawKey && typeof material.rawKey !== 'string') {
-    new Uint8Array(material.rawKey).fill(0);
+const wipeBuffer = (value: string | ArrayBuffer | undefined): void => {
+  // A custom SubtleCrypto implementation may transfer its input buffer.
+  // Detached buffers have zero byteLength and cannot be viewed.
+  if (value && typeof value !== 'string' && value.byteLength > 0) {
+    new Uint8Array(value).fill(0);
   }
+};
+
+const wipeKeyMaterial = (material: SnapshottedKeyMaterial): void => {
+  wipeBuffer(material.rawKey);
   material.rawKey = undefined;
   if (material.keyDerivation) {
-    if (typeof material.keyDerivation.passphrase !== 'string') {
-      new Uint8Array(material.keyDerivation.passphrase).fill(0);
-    }
-    if (typeof material.keyDerivation.salt !== 'string') {
-      new Uint8Array(material.keyDerivation.salt).fill(0);
-    }
+    wipeBuffer(material.keyDerivation.passphrase);
+    wipeBuffer(material.keyDerivation.salt);
     material.keyDerivation = undefined;
   }
 };
